@@ -2,7 +2,7 @@
 // ==UserScript==
 // @name         Aula AI - Asistente multimedia
 // @namespace    https://aula-ai.jsantacruzu.workers.dev/
-// @version      0.3.49
+// @version      0.3.50
 // @description  Asistente que reproduce y escucha audio, analiza imágenes y vídeos y responde actividades.
 // @author       Aula AI
 // @homepageURL  https://aula-ai.jsantacruzu.workers.dev/
@@ -2001,6 +2001,77 @@
       const value = String(
         action.value ?? ""
       ).trim();
+
+      // Los menús nativos de Cambridge pueden devolver una acción "click"
+      // con el texto elegido. En un SELECT, un clic solo abre el menú: hay que
+      // asignar la opción real y notificar input/change al framework.
+      if (
+        element.tagName === "SELECT" &&
+        (action.action === "select" || action.action === "click")
+      ) {
+        if (!value) {
+          skipped.push("desplegable " + action.control_index + ": la IA no indicó una opción concreta");
+          continue;
+        }
+
+        const normalizeOptionText = text => String(text || "")
+          .normalize("NFKC")
+          .replace(/\\s+/g, " ")
+          .trim()
+          .toLocaleLowerCase();
+
+        const wanted = normalizeOptionText(value);
+        const option = [...element.options].find(item =>
+          normalizeOptionText(item.text) === wanted ||
+          normalizeOptionText(item.value) === wanted
+        );
+
+        if (!option) {
+          skipped.push("desplegable " + action.control_index +
+            ": la opción \"" + value + "\" no existe entre sus opciones reales");
+          continue;
+        }
+
+        try {
+          const doc = element.ownerDocument || document;
+          const view = doc.defaultView || window;
+          element.focus({ preventScroll: true });
+
+          // Usar el setter nativo evita el rastreador de value que algunos
+          // frameworks instalan en la instancia del elemento.
+          const nativeSetter = view.HTMLSelectElement
+            ? Object.getOwnPropertyDescriptor(view.HTMLSelectElement.prototype, "value")?.set
+            : null;
+          if (nativeSetter) nativeSetter.call(element, option.value);
+          else element.value = option.value;
+
+          element.dispatchEvent(new view.Event("input", {
+            bubbles: true, composed: true
+          }));
+          element.dispatchEvent(new view.Event("change", {
+            bubbles: true, composed: true
+          }));
+
+          const selected = element.options[element.selectedIndex];
+          const confirmed = !!selected &&
+            normalizeOptionText(selected.text) === normalizeOptionText(option.text) &&
+            String(element.value) === String(option.value);
+
+          if (!confirmed) {
+            skipped.push("Cambridge no confirmó la opción \"" + option.text +
+              "\" en el desplegable " + action.control_index);
+            continue;
+          }
+
+          applied++;
+          details.push(action.question || ("Opción seleccionada: " + option.text));
+        } catch (error) {
+          skipped.push("no se pudo seleccionar \"" + option.text +
+            "\" en el desplegable " + action.control_index + ": " +
+            (error?.message || "error desconocido"));
+        }
+        continue;
+      }
 
       if (action.action === "drag") {
         const targetIndex = Number(
