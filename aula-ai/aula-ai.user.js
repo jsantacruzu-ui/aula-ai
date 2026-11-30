@@ -2,7 +2,7 @@
 // ==UserScript==
 // @name         Aula AI - Asistente multimedia
 // @namespace    https://aula-ai.jsantacruzu.workers.dev/
-// @version      0.3.56
+// @version      0.3.57
 // @description  Asistente que reproduce y escucha audio, analiza imágenes y vídeos y responde actividades.
 // @author       Aula AI
 // @homepageURL  https://aula-ai.jsantacruzu.workers.dev/
@@ -434,6 +434,105 @@
     return options.slice(0, 40);
   }
 
+
+  function findCustomDropdownOption(element, desiredText, metadata = {}) {
+    if (!element || !desiredText) return null;
+    const doc = element.ownerDocument || document;
+    const references = [
+      element.getAttribute("aria-controls"),
+      element.getAttribute("aria-owns")
+    ].filter(Boolean);
+
+    let containers = references.flatMap(reference =>
+      reference.split(/\s+/).map(id => doc.getElementById(id)).filter(Boolean)
+    );
+    if (!containers.length) {
+      containers = [...doc.querySelectorAll(
+        '[role="listbox"],[role="menu"],[class*="dropdown-menu" i],[class*="select-menu" i]'
+      )].filter(isVisible);
+    }
+    containers = [...new Set(containers)].filter(container =>
+      !containers.some(other => other !== container && other.contains(container))
+    );
+    if (!containers.length) return { option: null, reason: "no se encontró un menú visible asociado al desplegable" };
+
+    const normalize = text => String(text || "")
+      .normalize("NFKC")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLocaleLowerCase();
+
+    let wanted = normalize(desiredText);
+    const context = String(metadata.nearby_text || metadata.label || "");
+    const followsModal = /\b(may|might|can|could|should|must|will|would)\b/i.test(context);
+    let correctedFrom = "";
+    if (followsModal) {
+      const modalPrefix = /^(?:may|might|can|could|should|must|will|would)\s+(.+)$/i;
+      const match = wanted.match(modalPrefix);
+      const alternatives = [];
+      if (match?.[1]) alternatives.push(match[1]);
+      if (/ies$/.test(wanted)) alternatives.push(wanted.replace(/ies$/, "y"));
+      if (/s$/.test(wanted) && !/(ss|us|is)$/.test(wanted)) alternatives.push(wanted.slice(0, -1));
+      if (/ed$/.test(wanted)) alternatives.push(wanted.slice(0, -2), wanted.slice(0, -1));
+      if (/ing$/.test(wanted)) alternatives.push(wanted.slice(0, -3), wanted.slice(0, -3) + "e");
+
+      const listedOptions = Array.isArray(metadata.options) ? metadata.options : [];
+      const base = alternatives.find(candidate => listedOptions.some(option =>
+        normalize(option.text) === candidate || normalize(option.value) === candidate
+      ));
+      if (base) {
+        correctedFrom = wanted;
+        wanted = base;
+      }
+    }
+
+    const selector = '[role="option"],[role="menuitem"],option,li,[data-value],button,[onclick],[tabindex],[class*="option" i],[class*="choice" i]';
+    const matchingMenus = [];
+    for (const container of containers) {
+      const nodes = new Set([
+        ...(container.matches(selector) ? [container] : []),
+        ...container.querySelectorAll(selector),
+        ...container.querySelectorAll("*")
+      ]);
+      const matches = [];
+      for (const node of nodes) {
+        if (!isVisible(node)) continue;
+        const texts = [
+          node.getAttribute("aria-label"),
+          node.getAttribute("data-value"),
+          node.value,
+          node.innerText,
+          node.textContent
+        ].map(normalize).filter(Boolean);
+        if (texts.includes(wanted)) matches.push(node);
+      }
+      if (matches.length) matchingMenus.push({ container, matches });
+    }
+
+    // Si varias listas visibles contienen la misma opción, no elegir al azar.
+    if (matchingMenus.length > 1 && !references.length) {
+      return { option: null, reason: "hay varios menús visibles con esa opción y no se pudo asociar uno solo al cuadro" };
+    }
+    if (!matchingMenus.length) {
+      return { option: null, reason: 'la opción "' + desiredText + '" no aparece entre las opciones visibles de ese menú' };
+    }
+
+    const matches = matchingMenus[0].matches;
+    // Preferir un nodo interactivo y profundo, evitando pulsar un contenedor
+    // de texto exterior cuando existe un role=option/button interior.
+    matches.sort((a, b) => {
+      const aInteractive = a.matches('button,[role="option"],[role="menuitem"],[onclick],[tabindex],[data-value]') ? 1 : 0;
+      const bInteractive = b.matches('button,[role="option"],[role="menuitem"],[onclick],[tabindex],[data-value]') ? 1 : 0;
+      if (aInteractive !== bInteractive) return bInteractive - aInteractive;
+      const depth = node => {
+        let count = 0;
+        for (let current = node; current && current !== matchingMenus[0].container; current = current.parentElement) count++;
+        return count;
+      };
+      return depth(b) - depth(a);
+    });
+    return { option: matches[0], correctedFrom };
+  }
 
   function openNextDropdown(openedDropdownKeys) {
     // No abrir otra lista mientras ya haya un menú de opciones visible.
@@ -2310,43 +2409,32 @@
       ) {
         const key = dropdownStableKey(element);
         const expanded = element.getAttribute("aria-expanded") === "true";
+        const metadata = Array.isArray(controlMetadata)
+          ? controlMetadata.find(item => Number(item.control_index) === Number(action.control_index)) || {}
+          : {};
 
-        if (!expanded && !openedDropdownKeys.has(key)) {
+        // Intentar primero la opción ya visible. No depender únicamente de
+        // aria-expanded: Cambridge puede renderizar el menú sin actualizarlo.
+        const match = value
+          ? findCustomDropdownOption(element, value, metadata)
+          : { option: null, reason: "la IA no indicó una opción concreta" };
+
+        if (match.option) {
+          match.option.click();
+          applied++;
+          details.push(
+            (action.question || "Opción seleccionada: " + value) +
+            (match.correctedFrom
+              ? " (corrección gramatical: " + match.correctedFrom + " → " +
+                String(match.option.innerText || match.option.textContent || value).trim() + ")"
+              : "")
+          );
+        } else if (!expanded && !openedDropdownKeys.has(key)) {
           element.click();
           openedDropdownKeys.add(key);
           openedDropdowns.push("lista desplegable");
         } else {
-          const doc = element.ownerDocument || document;
-          const references = [
-            element.getAttribute("aria-controls"),
-            element.getAttribute("aria-owns")
-          ].filter(Boolean).flatMap(reference => reference.split(/\s+/));
-
-          let containers = references
-            .map(id => doc.getElementById(id))
-            .filter(Boolean);
-
-          if (!containers.length) {
-            containers = [...doc.querySelectorAll(
-              '[role="listbox"],[role="menu"],[class*="dropdown-menu" i],[class*="select-menu" i]'
-            )].filter(isVisible);
-          }
-
-          const candidates = containers.flatMap(container => [
-            ...(container.matches('[role="option"],[role="menuitem"],option,li,[data-value],button,[class*="option" i],[class*="choice" i]') ? [container] : []),
-            ...container.querySelectorAll('[role="option"],[role="menuitem"],option,li,[data-value],button,[class*="option" i],[class*="choice" i]')
-          ]);
-
-          const optionElement = candidates.find(candidate =>
-            isVisible(candidate) &&
-            String(candidate.innerText || candidate.textContent || "").trim().toLowerCase() === value.toLowerCase()
-          );
-
-          if (optionElement) {
-            optionElement.click();
-            applied++;
-            details.push(action.question || "Opción seleccionada");
-          }
+          skipped.push("desplegable " + action.control_index + ": " + match.reason);
         }
 
       } else if (
@@ -2417,14 +2505,26 @@
         if (isCustomDropdown(target)) {
           const expanded = target.getAttribute("aria-expanded") === "true";
           const key = dropdownStableKey(target);
+          const metadata = Array.isArray(controlMetadata)
+            ? controlMetadata.find(item => Number(item.control_index) === Number(action.control_index)) || {}
+            : {};
 
-          if (!expanded && !openedDropdownKeys.has(key)) {
+          const match = value
+            ? findCustomDropdownOption(target, value, metadata)
+            : { option: null, reason: "la IA no indicó una opción concreta" };
+
+          if (match.option) {
+            match.option.click();
+            applied++;
+            details.push("Opción seleccionada: " + value);
+          } else if (!expanded && !openedDropdownKeys.has(key)) {
             target.click();
             openedDropdownKeys.add(key);
             openedDropdowns.push(label || "lista desplegable");
             break;
+          } else if (value) {
+            skipped.push("desplegable " + action.control_index + ": " + match.reason);
           }
-
           continue;
         }
 
