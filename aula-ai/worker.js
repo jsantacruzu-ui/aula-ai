@@ -767,17 +767,41 @@ ${JSON.stringify(controls)}
       bankIndices.has(Number(action.control_index))
     ));
 
-    if (gapClicks.length > 1 && gapClicks.every(action =>
-      Number.isFinite(Number(action.gap_order))
-    )) {
+    const expectedOrders = emptyGapTargets
+      .map(control => Number(control.gap_answer_order))
+      .filter(Number.isFinite)
+      .sort((a, b) => a - b);
+    const actualOrders = gapClicks
+      .map(action => Number(action.gap_order));
+    const uniqueWordControls = new Set(
+      gapClicks.map(action => Number(action.control_index))
+    );
+    const uniqueGapOrders = new Set(actualOrders);
+    const completeOrderedSet =
+      gapClicks.length === emptyGapTargets.length &&
+      uniqueWordControls.size === gapClicks.length &&
+      actualOrders.every(Number.isFinite) &&
+      uniqueGapOrders.size === emptyGapTargets.length &&
+      expectedOrders.length === emptyGapTargets.length &&
+      expectedOrders.every((order, index) => order === index + 1) &&
+      [...uniqueGapOrders].every(order => expectedOrders.includes(order));
+
+    if (completeOrderedSet) {
       gapClicks.sort((a, b) => Number(a.gap_order) - Number(b.gap_order));
-    }
-    parsed.actions = [...gapClicks, ...otherActions];
-    if (gapClicks.length < emptyGapTargets.length) {
-      parsed.summary = (parsed.summary || "Banco de palabras detectado.") +
-        " Se detectaron " + emptyGapTargets.length +
-        " huecos vacíos, pero solo se resolvieron " + gapClicks.length +
-        " palabras; no se marcará la actividad como completa.";
+      parsed.actions = [...gapClicks, ...otherActions];
+      parsed.summary = (parsed.summary || "Banco de palabras completado.") +
+        " Se prepararon " + gapClicks.length +
+        " palabras distintas en el orden de los huecos.";
+    } else {
+      // No ejecutar una secuencia incompleta ni ambiguamente ordenada:
+      // una selección parcial podría dejar la oración en un orden incorrecto.
+      parsed.actions = otherActions;
+      parsed.stop_reason =
+        "El ejercicio tiene " + emptyGapTargets.length +
+        " huecos vacíos, pero la propuesta no contiene una palabra distinta " +
+        "y un gap_order único para cada hueco. No se ejecutaron clics parciales.";
+      parsed.summary =
+        "Banco de palabras detectado. Falta resolver y ordenar todas las palabras antes de hacer clic.";
     }
   }
 
