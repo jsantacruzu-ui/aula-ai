@@ -2,7 +2,7 @@
 // ==UserScript==
 // @name         Aula AI - Asistente multimedia
 // @namespace    https://aula-ai.jsantacruzu.workers.dev/
-// @version      0.3.48
+// @version      0.3.49
 // @description  Asistente que reproduce y escucha audio, analiza imágenes y vídeos y responde actividades.
 // @author       Aula AI
 // @homepageURL  https://aula-ai.jsantacruzu.workers.dev/
@@ -368,66 +368,69 @@
     return [uniqueId, element.tagName, id, text, classes].join("|");
   }
 
-  function getDropdownContainers(element) {
+  function getCustomDropdownOptions(element) {
     if (!element) return [];
+
     const doc = element.ownerDocument || document;
+    const containers = [];
     const references = [
       element.getAttribute("aria-controls"),
       element.getAttribute("aria-owns")
     ].filter(Boolean);
-    const linked = references.flatMap(reference =>
-      reference.split(/\s+/).map(id => doc.getElementById(id)).filter(Boolean)
-    );
-    if (linked.length) return [...new Set(linked)];
 
-    // Sin relación ARIA, solo usar un menú global cuando hay uno visible.
-    // Si hay varios, asociar por aria-labelledby; nunca mezclar sus opciones.
-    const visibleMenus = [...doc.querySelectorAll(
-      '[role="listbox"],[role="menu"],[class*="dropdown-menu" i],[class*="select-menu" i]'
-    )].filter(isVisible);
-    if (visibleMenus.length === 1) return visibleMenus;
-
-    const ownId = element.id;
-    if (ownId) {
-      const labelled = visibleMenus.filter(menu =>
-        (menu.getAttribute("aria-labelledby") || "").split(/\s+/).includes(ownId)
-      );
-      if (labelled.length) return labelled;
+    for (const reference of references) {
+      for (const id of reference.split(/\s+/)) {
+        const target = doc.getElementById(id);
+        if (target) containers.push(target);
+      }
     }
-    return [];
-  }
 
-  function getCustomDropdownOptions(element) {
-    if (!element) return [];
-    const containers = getDropdownContainers(element);
-    if (!containers.length) return [];
+    if (!containers.length) {
+      containers.push(
+        ...[...doc.querySelectorAll(
+          '[role="listbox"],[role="menu"],[class*="dropdown-menu" i],[class*="select-menu" i]'
+        )].filter(isVisible)
+      );
+    }
 
     const seen = new Set();
     const options = [];
+
     for (const container of containers) {
-      const selector = '[role="option"],[role="menuitem"],option,li,[data-value],button,[class*="option" i],[class*="choice" i]';
-      const candidates = container.matches(selector)
+      const candidates = container.matches(
+        '[role="option"],[role="menuitem"],option,li,[data-value],button,[class*="option" i],[class*="choice" i]'
+      )
         ? [container]
-        : [...container.querySelectorAll(selector)];
+        : [...container.querySelectorAll(
+            '[role="option"],[role="menuitem"],option,li,[data-value],button,[class*="option" i],[class*="choice" i]'
+          )];
 
       for (const option of candidates) {
         if (seen.has(option) || !isVisible(option)) continue;
         seen.add(option);
+
         const text = String(
-          option.innerText || option.textContent ||
+          option.innerText ||
+          option.textContent ||
           option.getAttribute("aria-label") ||
-          option.getAttribute("data-value") || ""
+          option.getAttribute("data-value") ||
+          ""
         ).trim();
+
         if (!text) continue;
+
         options.push({
           text: text.slice(0, 180),
           value: String(
-            option.value ?? option.getAttribute("data-value") ??
-            option.getAttribute("aria-label") ?? text
+            option.value ??
+            option.getAttribute("data-value") ??
+            option.getAttribute("aria-label") ??
+            text
           ).slice(0, 180)
         });
       }
     }
+
     return options.slice(0, 40);
   }
 
@@ -2191,7 +2194,22 @@
           openedDropdownKeys.add(key);
           openedDropdowns.push("lista desplegable");
         } else {
-          const containers = getDropdownContainers(element);
+          const doc = element.ownerDocument || document;
+          const references = [
+            element.getAttribute("aria-controls"),
+            element.getAttribute("aria-owns")
+          ].filter(Boolean).flatMap(reference => reference.split(/\s+/));
+
+          let containers = references
+            .map(id => doc.getElementById(id))
+            .filter(Boolean);
+
+          if (!containers.length) {
+            containers = [...doc.querySelectorAll(
+              '[role="listbox"],[role="menu"],[class*="dropdown-menu" i],[class*="select-menu" i]'
+            )].filter(isVisible);
+          }
+
           const candidates = containers.flatMap(container => [
             ...(container.matches('[role="option"],[role="menuitem"],option,li,[data-value],button,[class*="option" i],[class*="choice" i]') ? [container] : []),
             ...container.querySelectorAll('[role="option"],[role="menuitem"],option,li,[data-value],button,[class*="option" i],[class*="choice" i]')
@@ -2884,8 +2902,10 @@
 
         report(
           runId,
-          `Pregunta ${step}: ${applied.applied} respuesta(s) colocada(s). ` +
-          `${result.summary || ""}${applyDiagnostic}`
+          applied.applied > 0
+            ? `Pregunta ${step}: ${applied.applied} respuesta(s) colocada(s). ` +
+              `${result.summary || ""}${applyDiagnostic}`
+            : `Pregunta ${step}: Cambridge no confirmó ninguna respuesta colocada. La explicación de la IA no se toma como una selección realizada.${applyDiagnostic}`
         );
 
         if (
