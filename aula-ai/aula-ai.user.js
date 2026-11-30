@@ -2,7 +2,7 @@
 // ==UserScript==
 // @name         Aula AI - Asistente multimedia
 // @namespace    https://aula-ai.jsantacruzu.workers.dev/
-// @version      0.3.59
+// @version      0.3.60
 // @description  Asistente que reproduce y escucha audio, analiza imágenes y vídeos y responde actividades.
 // @author       Aula AI
 // @homepageURL  https://aula-ai.jsantacruzu.workers.dev/
@@ -1021,6 +1021,71 @@
     dropdownControls.forEach((control, index) => {
       control.select_order = index + 1;
       control.select_count = dropdownControls.length;
+    });
+
+    // Orden explícito de los huecos Cambridge gap-match. El orden de la
+    // respuesta se determina por posición visual (arriba-abajo, izquierda-derecha),
+    // no por el orden del banco de palabras ni por el índice DOM del control.
+    const visualRect = element => {
+      const rect = element?.getBoundingClientRect?.();
+      return rect
+        ? { top: rect.top, left: rect.left }
+        : { top: Number.MAX_SAFE_INTEGER, left: Number.MAX_SAFE_INTEGER };
+    };
+    const gapTargets = controls
+      .filter(control => control.cambridgeInteraction === "drop-target")
+      .map(control => {
+        const element = indexedControls.get(Number(control.control_index));
+        const placedWords = element
+          ? [...element.querySelectorAll(".drag_element")]
+              .filter(item => !item.closest(".width-measure"))
+          : [];
+        const existingWord = placedWords
+          .map(item => String(item.innerText || item.textContent || "").trim())
+          .find(Boolean) || "";
+        return {
+          control,
+          element,
+          rect: visualRect(element),
+          filled: !!existingWord,
+          existingWord
+        };
+      })
+      .sort((a, b) =>
+        Math.abs(a.rect.top - b.rect.top) > 8
+          ? a.rect.top - b.rect.top
+          : a.rect.left - b.rect.left
+      );
+
+    gapTargets.forEach((item, index) => {
+      item.control.gap_order = index + 1;
+      item.control.gap_count = gapTargets.length;
+      item.control.gap_filled = item.filled;
+      item.control.gap_existing_word = item.existingWord;
+      item.control.gap_sentence = String(item.control.label || "").slice(0, 500);
+    });
+
+    const emptyGapTargets = gapTargets.filter(item => !item.filled);
+    emptyGapTargets.forEach((item, index) => {
+      item.control.gap_answer_order = index + 1;
+      item.control.gap_answer_count = emptyGapTargets.length;
+    });
+
+    const bankWords = controls
+      .filter(control => control.cambridgeInteraction === "drag-source")
+      .map(control => ({
+        control,
+        rect: visualRect(indexedControls.get(Number(control.control_index)))
+      }))
+      .sort((a, b) =>
+        Math.abs(a.rect.top - b.rect.top) > 8
+          ? a.rect.top - b.rect.top
+          : a.rect.left - b.rect.left
+      );
+
+    bankWords.forEach((item, index) => {
+      item.control.bank_order = index + 1;
+      item.control.bank_count = bankWords.length;
     });
 
     return {
