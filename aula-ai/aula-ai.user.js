@@ -2,7 +2,7 @@
 // ==UserScript==
 // @name         Aula AI - Asistente multimedia
 // @namespace    https://aula-ai.jsantacruzu.workers.dev/
-// @version      0.3.58
+// @version      0.3.59
 // @description  Asistente que reproduce y escucha audio, analiza imágenes y vídeos y responde actividades.
 // @author       Aula AI
 // @homepageURL  https://aula-ai.jsantacruzu.workers.dev/
@@ -345,6 +345,35 @@
       )) return true;
     }
 
+    return false;
+  }
+
+  function isDropdownListItem(element, expectedText) {
+    if (!element || element.tagName !== "LI" || !isVisible(element)) return false;
+    const normalize = text => String(text || "")
+      .normalize("NFKC")
+      .replace(/\\s+/g, " ")
+      .trim()
+      .toLocaleLowerCase();
+
+    const actualText = normalize(element.innerText || element.textContent || "");
+    if (!actualText || actualText !== normalize(expectedText)) return false;
+    if (isDropdownOption(element)) return true;
+
+    let ancestor = element.parentElement;
+    for (let depth = 0; ancestor && depth < 6; depth++, ancestor = ancestor.parentElement) {
+      if (ancestor.matches(
+        '[role="listbox"],[role="menu"],[class*="dropdown-menu" i],[class*="select-menu" i]'
+      )) return true;
+
+      // Algunas versiones de Cambridge usan UL/LI sin roles ni clases ARIA.
+      if (ancestor.tagName === "UL" || ancestor.tagName === "OL") {
+        const visibleItems = [...ancestor.children].filter(child =>
+          child.tagName === "LI" && isVisible(child)
+        );
+        if (visibleItems.length >= 2 && visibleItems.includes(element)) return true;
+      }
+    }
     return false;
   }
 
@@ -2246,6 +2275,70 @@
           skipped.push("no se pudo seleccionar \"" + option.text +
             "\" en el desplegable " + action.control_index + ": " +
             (error?.message || "error desconocido"));
+        }
+        continue;
+      }
+
+      // El modelo puede apuntar directamente a la opción abierta de Cambridge.
+      // En ese caso el índice es la fila LI (por ejemplo, #28 -> "cost"),
+      // no el cuadro SELECT/combobox que abrió la lista.
+      if (action.action === "select" && element.tagName === "LI") {
+        if (!isDropdownListItem(element, value)) {
+          skipped.push(
+            "control " + action.control_index +
+            ": LI visible, pero no coincide exactamente con la opción solicitada o no pertenece a una lista desplegable"
+          );
+          continue;
+        }
+
+        try {
+          const doc = element.ownerDocument || document;
+          const view = doc.defaultView || window;
+          const rect = element.getBoundingClientRect();
+          if (rect.width < 2 || rect.height < 2) {
+            skipped.push("la opción desplegable \"" + value + "\" no tiene un área visible para hacer clic");
+            continue;
+          }
+
+          const x = rect.left + rect.width / 2;
+          const y = rect.top + rect.height / 2;
+          const pointerInit = {
+            bubbles: true, cancelable: true, composed: true,
+            pointerId: 1, pointerType: "mouse", isPrimary: true,
+            button: 0, buttons: 1, clientX: x, clientY: y
+          };
+          const mouseInit = {
+            bubbles: true, cancelable: true, composed: true,
+            button: 0, buttons: 1, clientX: x, clientY: y, view
+          };
+
+          element.focus?.({ preventScroll: true });
+          if (view.PointerEvent) {
+            element.dispatchEvent(new view.PointerEvent("pointerover", pointerInit));
+            element.dispatchEvent(new view.PointerEvent("pointermove", pointerInit));
+            element.dispatchEvent(new view.PointerEvent("pointerdown", pointerInit));
+          }
+          element.dispatchEvent(new view.MouseEvent("mouseover", mouseInit));
+          element.dispatchEvent(new view.MouseEvent("mousemove", mouseInit));
+          element.dispatchEvent(new view.MouseEvent("mousedown", mouseInit));
+
+          if (view.PointerEvent) {
+            element.dispatchEvent(new view.PointerEvent("pointerup", {
+              ...pointerInit, buttons: 0
+            }));
+          }
+          element.dispatchEvent(new view.MouseEvent("mouseup", {
+            ...mouseInit, buttons: 0
+          }));
+          element.click();
+
+          applied++;
+          details.push("Clic enviado a la opción desplegable: " + value);
+        } catch (error) {
+          skipped.push(
+            "no se pudo pulsar la opción desplegable \"" + value + "\": " +
+            (error?.message || "error desconocido")
+          );
         }
         continue;
       }
