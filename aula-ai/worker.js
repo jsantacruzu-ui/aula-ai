@@ -521,14 +521,16 @@ Reglas:
 - Usa la oración asociada al espacio para decidir qué palabra elegir. Para "It's ___ today. Let's go to the swimming pool.", selecciona "boiling".
 - Devuelve una acción de clic por cada palabra que se pueda colocar con certeza; no pulses espacios ni botones de navegación.
 - Devuelve una acción por cada espacio que puedas resolver con certeza. No reutilices una palabra ya colocada, salvo que el ejercicio indique que puede reutilizarse.
-- REGLA PRIORITARIA: BANCO DE PALABRAS CON VARIOS HUECOS Y UNA PALABRA EXTRA.
-  - Cuando el enunciado diga "There is one extra word" (o equivalente) y controles indiquen cambridgeInteraction "drag-source" y "drop-target", detecta TODOS los huecos vacíos y las palabras del banco.
-  - Construye primero la oración completa en inglés. Determina qué palabra va en el primer hueco, cuál en el segundo y cuál en el tercero por gramática y significado de la oración completa. No uses el orden en que aparecen las fichas en el banco.
-  - Usa gap_answer_order (1, 2, 3...) para ordenar los huecos vacíos de arriba hacia abajo y de izquierda a derecha. Cada acción debe incluir "gap_order" con el número del hueco que esa palabra debe completar.
-  - Devuelve exactamente una acción "click" por cada hueco vacío que puedas resolver, apuntando al control_index de la ficha del banco correspondiente. Ordena el array actions por gap_order ascendente. Deja sin pulsar la palabra extra.
-  - No devuelvas las tres palabras ordenadas alfabéticamente ni en el orden físico del banco; el orden debe producir una oración natural.
-  - Ejemplo de referencia: "Maybe ___ ___ ___ today." con el banco "rain", "won't", "can't", "it" debe producir "Maybe it won't rain today": clics en "it" (gap_order 1), "won't" (gap_order 2), "rain" (gap_order 3). "can't" es la palabra extra y no se pulsa.
-  - Antes de devolverlo, lee la oración reconstruida completa y verifica que cada palabra ocupa su posición correcta y que no falta ningún hueco.
+- REGLA PRIORITARIA: BANCO DE PALABRAS CON DOS O MÁS HUECOS, INCLUIDAS SECUENCIAS DE CUATRO OPCIONES.
+  - Activa esta regla cuando existan al menos dos controles Cambridge "drop-target" vacíos y un banco de controles "drag-source" con suficientes fichas. No depende de que la consigna diga literalmente "extra word".
+  - Cuenta los huecos vacíos reales; ese número determina cuántas palabras se deben seleccionar. Si hay cuatro huecos, devuelve cuatro selecciones; si hay tres, devuelve tres. Si hay más fichas que huecos, deja sin seleccionar las sobrantes.
+  - Antes de hacer clic, reconstruye mentalmente la oración o secuencia completa. Decide qué ficha corresponde al hueco 1, al 2, al 3 y al 4 (y a los siguientes si existen) usando gramática, significado, contexto e instrucciones. No uses el orden físico ni alfabético del banco.
+  - Usa gap_answer_order para identificar el orden visual de los huecos vacíos (de arriba hacia abajo y de izquierda a derecha). Cada acción de ficha debe incluir gap_order con el número exacto del hueco que completa.
+  - Devuelve exactamente una acción "click" por cada hueco vacío resoluble, con control_index de una ficha distinta del banco. Ordena actions por gap_order ascendente. gap_order debe ser 1, 2, 3, 4 cuando haya cuatro huecos vacíos.
+  - No repitas control_index, no asignes dos fichas al mismo gap_order y no pulses palabras sobrantes. No marques la actividad completa si falta una selección.
+  - Ejemplo de tres huecos: "Maybe ___ ___ ___ today." con "rain / won't / can't / it" se completa "Maybe it won't rain today": clics "it" (gap_order 1), "won't" (2), "rain" (3); se deja "can't".
+  - Con cuatro huecos aplica exactamente el mismo procedimiento: primero reconstruye el enunciado completo y después emite cuatro clics distintos en orden 1→2→3→4.
+  - Antes de devolverlo, lee el resultado completo en voz mental y verifica que la secuencia sea gramatical, coherente y que cada palabra esté en su posición.
 - Los controles type button, clickable, word, token, choice o answer-option pueden ser opciones de clic en otras actividades, pero no confundas esos controles con los draggables de Cambridge gap-match.
 - No elijas por parecido parcial ni inventes índices.
 - Si el espacio se completa automáticamente al hacer clic en la palabra, no intentes escribir directamente en el espacio. Si hay que seleccionar primero el espacio y después la palabra, usa los controles del espacio y de la palabra en el orden que indique claramente la interfaz; no adivines.
@@ -689,9 +691,9 @@ ${JSON.stringify(controls)}
       }));
       const reviewText = [
         "Revisa esta actividad independientemente. No aceptes automáticamente la propuesta inicial.",
-        "Devuelve únicamente JSON: {actions:[{control_index,action,value,question,explanation,confidence}],summary,stop_reason}. Usa solo índices proporcionados.",
+        "Devuelve únicamente JSON: {actions:[{control_index,action,value,question,explanation,confidence,gap_order}],summary,stop_reason}. Usa solo índices proporcionados.",
         "En selección múltiple, marca todas las respuestas correctas y ninguna incorrecta. No pulses casillas ya marcadas.",
-        "BANCO DE PALABRAS CON VARIOS HUECOS: construye la oración completa antes de elegir. Usa gap_answer_order para colocar las palabras por orden de los huecos, nunca por orden del banco. Devuelve una acción click distinta por hueco vacío, incluye gap_order en cada acción y ordena actions por gap_order ascendente. Si dice que hay una palabra extra, deja esa ficha sin pulsar. Ejemplo: \"Maybe ___ ___ ___ today.\" + \"rain / won't / can't / it\" = clics \"it\", \"won't\", \"rain\"; sobra \"can't\".",
+        "BANCO DE PALABRAS CON DOS O MÁS HUECOS: cuenta los huecos vacíos y devuelve exactamente una acción click por hueco, también cuando son cuatro. Reconstruye primero la oración/secuencia completa; usa gap_answer_order (arriba-abajo, izquierda-derecha) para relacionar cada ficha con su posición. Cada acción debe llevar gap_order 1, 2, 3, 4... y actions debe quedar ordenado por gap_order, nunca por el orden del banco. Usa fichas distintas, no repitas índices ni posiciones y deja sin pulsar cualquier palabra extra. Comprueba la coherencia gramatical y semántica del resultado completo.",
         "MODO DESPLEGABLES: si hay controles type select, resuelve cada select por separado y devuelve una acción select por cada hueco resoluble. El value debe coincidir exactamente con el texto o value de una opción de ESE control. Usa options, nearby_text, label, select_order y el texto completo para no mezclar huecos. Si hay tres selects, intenta responder los tres; no devuelvas cero acciones si las opciones y el contexto permiten resolverlos. Nunca uses click sobre un select nativo.",
         "VERIFICACIÓN GRAMATICAL OBLIGATORIA EN DESPLEGABLES: antes de elegir, lee la oración completa y determina la estructura que exige el espacio. Si antes del hueco aparece un verbo modal como may, might, can, could, should, must, will o would, el verbo siguiente debe ir en forma base (sin -s, sin -ed y sin otro modal). Por ejemplo, \"This laptop may ___ a lot\" se completa con \"cost\", nunca con \"costs\" ni \"will cost\". Comprueba también concordancia, tiempo verbal y sentido; descarta cualquier opción que rompa la estructura aunque parezca relacionada con el tema.",
         "Si el control es combobox personalizado, respeta dropdown=true: abre solo ese cuadro si está cerrado; si las opciones están disponibles, elige la opción exacta asociada a ese cuadro. No confundas opciones de menús distintos.",
@@ -748,12 +750,11 @@ ${JSON.stringify(controls)}
   const gapMatchBank = controls.filter(control =>
     control.cambridgeInteraction === "drag-source"
   );
-  const isOrderedExtraWordTask =
-    /there is one extra word|one extra word|extra word/i.test(pageText) &&
+  const isOrderedMultiGapTask =
     emptyGapTargets.length >= 2 &&
     gapMatchBank.length >= emptyGapTargets.length;
 
-  if (isOrderedExtraWordTask) {
+  if (isOrderedMultiGapTask) {
     const bankIndices = new Set(
       gapMatchBank.map(control => Number(control.control_index))
     );
@@ -798,7 +799,7 @@ ${JSON.stringify(controls)}
       parsed.actions = otherActions;
       parsed.stop_reason =
         "El ejercicio tiene " + emptyGapTargets.length +
-        " huecos vacíos, pero la propuesta no contiene una palabra distinta " +
+        " huecos vacíos, pero la propuesta no contiene una ficha distinta " +
         "y un gap_order único para cada hueco. No se ejecutaron clics parciales.";
       parsed.summary =
         "Banco de palabras detectado. Falta resolver y ordenar todas las palabras antes de hacer clic.";
