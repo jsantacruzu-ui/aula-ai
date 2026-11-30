@@ -2,7 +2,7 @@
 // ==UserScript==
 // @name         Aula AI - Asistente multimedia
 // @namespace    https://aula-ai.jsantacruzu.workers.dev/
-// @version      0.3.53
+// @version      0.3.54
 // @description  Asistente que reproduce y escucha audio, analiza imágenes y vídeos y responde actividades.
 // @author       Aula AI
 // @homepageURL  https://aula-ai.jsantacruzu.workers.dev/
@@ -451,6 +451,12 @@
       )].filter(isVisible);
     }
     if (!containers.length) return null;
+
+    // Cambridge puede anidar [role=listbox] dentro de .dropdown-menu.
+    // Un mismo menú no debe contarse como dos listas independientes.
+    containers = [...new Set(containers)].filter(container =>
+      !containers.some(other => other !== container && other.contains(container))
+    );
 
     const normalize = text => String(text || "")
       .normalize("NFKC").replace(/\\s+/g, " ").trim().toLocaleLowerCase();
