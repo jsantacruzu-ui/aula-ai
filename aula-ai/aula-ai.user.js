@@ -368,69 +368,66 @@
     return [uniqueId, element.tagName, id, text, classes].join("|");
   }
 
-  function getCustomDropdownOptions(element) {
+  function getDropdownContainers(element) {
     if (!element) return [];
-
     const doc = element.ownerDocument || document;
-    const containers = [];
     const references = [
       element.getAttribute("aria-controls"),
       element.getAttribute("aria-owns")
     ].filter(Boolean);
+    const linked = references.flatMap(reference =>
+      reference.split(/\s+/).map(id => doc.getElementById(id)).filter(Boolean)
+    );
+    if (linked.length) return [...new Set(linked)];
 
-    for (const reference of references) {
-      for (const id of reference.split(/\s+/)) {
-        const target = doc.getElementById(id);
-        if (target) containers.push(target);
-      }
-    }
+    // Sin relación ARIA, solo usar un menú global cuando hay uno visible.
+    // Si hay varios, asociar por aria-labelledby; nunca mezclar sus opciones.
+    const visibleMenus = [...doc.querySelectorAll(
+      '[role="listbox"],[role="menu"],[class*="dropdown-menu" i],[class*="select-menu" i]'
+    )].filter(isVisible);
+    if (visibleMenus.length === 1) return visibleMenus;
 
-    if (!containers.length) {
-      containers.push(
-        ...[...doc.querySelectorAll(
-          '[role="listbox"],[role="menu"],[class*="dropdown-menu" i],[class*="select-menu" i]'
-        )].filter(isVisible)
+    const ownId = element.id;
+    if (ownId) {
+      const labelled = visibleMenus.filter(menu =>
+        (menu.getAttribute("aria-labelledby") || "").split(/\s+/).includes(ownId)
       );
+      if (labelled.length) return labelled;
     }
+    return [];
+  }
+
+  function getCustomDropdownOptions(element) {
+    if (!element) return [];
+    const containers = getDropdownContainers(element);
+    if (!containers.length) return [];
 
     const seen = new Set();
     const options = [];
-
     for (const container of containers) {
-      const candidates = container.matches(
-        '[role="option"],[role="menuitem"],option,li,[data-value],button,[class*="option" i],[class*="choice" i]'
-      )
+      const selector = '[role="option"],[role="menuitem"],option,li,[data-value],button,[class*="option" i],[class*="choice" i]';
+      const candidates = container.matches(selector)
         ? [container]
-        : [...container.querySelectorAll(
-            '[role="option"],[role="menuitem"],option,li,[data-value],button,[class*="option" i],[class*="choice" i]'
-          )];
+        : [...container.querySelectorAll(selector)];
 
       for (const option of candidates) {
         if (seen.has(option) || !isVisible(option)) continue;
         seen.add(option);
-
         const text = String(
-          option.innerText ||
-          option.textContent ||
+          option.innerText || option.textContent ||
           option.getAttribute("aria-label") ||
-          option.getAttribute("data-value") ||
-          ""
+          option.getAttribute("data-value") || ""
         ).trim();
-
         if (!text) continue;
-
         options.push({
           text: text.slice(0, 180),
           value: String(
-            option.value ??
-            option.getAttribute("data-value") ??
-            option.getAttribute("aria-label") ??
-            text
+            option.value ?? option.getAttribute("data-value") ??
+            option.getAttribute("aria-label") ?? text
           ).slice(0, 180)
         });
       }
     }
-
     return options.slice(0, 40);
   }
 
@@ -2194,22 +2191,7 @@
           openedDropdownKeys.add(key);
           openedDropdowns.push("lista desplegable");
         } else {
-          const doc = element.ownerDocument || document;
-          const references = [
-            element.getAttribute("aria-controls"),
-            element.getAttribute("aria-owns")
-          ].filter(Boolean).flatMap(reference => reference.split(/\s+/));
-
-          let containers = references
-            .map(id => doc.getElementById(id))
-            .filter(Boolean);
-
-          if (!containers.length) {
-            containers = [...doc.querySelectorAll(
-              '[role="listbox"],[role="menu"],[class*="dropdown-menu" i],[class*="select-menu" i]'
-            )].filter(isVisible);
-          }
-
+          const containers = getDropdownContainers(element);
           const candidates = containers.flatMap(container => [
             ...(container.matches('[role="option"],[role="menuitem"],option,li,[data-value],button,[class*="option" i],[class*="choice" i]') ? [container] : []),
             ...container.querySelectorAll('[role="option"],[role="menuitem"],option,li,[data-value],button,[class*="option" i],[class*="choice" i]')
