@@ -2,7 +2,7 @@
 // ==UserScript==
 // @name         Aula AI - Asistente multimedia
 // @namespace    https://aula-ai.jsantacruzu.workers.dev/
-// @version      0.3.50
+// @version      0.3.51
 // @description  Asistente que reproduce y escucha audio, analiza imágenes y vídeos y responde actividades.
 // @author       Aula AI
 // @homepageURL  https://aula-ai.jsantacruzu.workers.dev/
@@ -1975,7 +1975,7 @@
     return null;
   }
 
-  function applyActions(actions, openedDropdownKeys = new Set()) {
+  function applyActions(actions, openedDropdownKeys = new Set(), controlMetadata = []) {
     let applied = 0;
     const details = [];
     const openedDropdowns = [];
@@ -2021,10 +2021,48 @@
           .toLocaleLowerCase();
 
         const wanted = normalizeOptionText(value);
-        const option = [...element.options].find(item =>
+        let option = [...element.options].find(item =>
           normalizeOptionText(item.text) === wanted ||
           normalizeOptionText(item.value) === wanted
         );
+
+        // Comprobación determinista para verbos después de modales.
+        // Si el modelo propone "will cost" tras "may", elegir "cost" cuando
+        // esa forma base existe realmente entre las opciones del mismo select.
+        const metadata = Array.isArray(controlMetadata)
+          ? controlMetadata.find(item => Number(item.control_index) === Number(action.control_index))
+          : null;
+        const localContext = String(metadata?.nearby_text || metadata?.label || "");
+        const followsModal = /\\b(may|might|can|could|should|must|will|would)\\b/i.test(localContext);
+        let grammarCorrection = "";
+        if (option && followsModal) {
+          const modalPrefix = /^(?:may|might|can|could|should|must|will|would)\\s+(.+)$/i;
+          const prefixMatch = normalizeOptionText(option.text).match(modalPrefix);
+          const baseCandidates = [];
+          if (prefixMatch?.[1]) baseCandidates.push(prefixMatch[1]);
+          const currentText = normalizeOptionText(option.text);
+          if (/ies$/.test(currentText)) baseCandidates.push(currentText.replace(/ies$/, "y"));
+          if (/s$/.test(currentText) && !/(ss|us|is)$/.test(currentText)) {
+            baseCandidates.push(currentText.slice(0, -1));
+          }
+          if (/ed$/.test(currentText)) {
+            baseCandidates.push(currentText.slice(0, -2), currentText.slice(0, -1));
+          }
+          if (/ing$/.test(currentText)) {
+            const stem = currentText.slice(0, -3);
+            baseCandidates.push(stem, stem + "e");
+          }
+          const baseOption = baseCandidates
+            .map(candidate => [...element.options].find(item =>
+              normalizeOptionText(item.text) === candidate ||
+              normalizeOptionText(item.value) === candidate
+            ))
+            .find(Boolean);
+          if (baseOption) {
+            grammarCorrection = option.text;
+            option = baseOption;
+          }
+        }
 
         if (!option) {
           skipped.push("desplegable " + action.control_index +
@@ -2064,7 +2102,12 @@
           }
 
           applied++;
-          details.push(action.question || ("Opción seleccionada: " + option.text));
+          details.push(
+            (action.question || "Opción seleccionada: " + option.text) +
+            (grammarCorrection
+              ? " (corrección gramatical: " + grammarCorrection + " → " + option.text + ")"
+              : "")
+          );
         } catch (error) {
           skipped.push("no se pudo seleccionar \"" + option.text +
             "\" en el desplegable " + action.control_index + ": " +
@@ -2856,7 +2899,8 @@
 
         const applied = applyActions(
           result.actions,
-          openedDropdownKeys
+          openedDropdownKeys,
+          snapshot.controls
         );
 
         // Comprobar que cada casilla seleccionada realmente quedó marcada.
