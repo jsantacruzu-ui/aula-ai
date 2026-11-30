@@ -2,7 +2,7 @@
 // ==UserScript==
 // @name         Aula AI - Asistente multimedia
 // @namespace    https://aula-ai.jsantacruzu.workers.dev/
-// @version      0.3.60
+// @version      0.3.61
 // @description  Asistente que reproduce y escucha audio, analiza imágenes y vídeos y responde actividades.
 // @author       Aula AI
 // @homepageURL  https://aula-ai.jsantacruzu.workers.dev/
@@ -2195,7 +2195,7 @@
     return null;
   }
 
-  function applyActions(actions, openedDropdownKeys = new Set(), controlMetadata = []) {
+  async function applyActions(actions, openedDropdownKeys = new Set(), controlMetadata = []) {
     let applied = 0;
     const details = [];
     const openedDropdowns = [];
@@ -2204,7 +2204,23 @@
     const cambridgeClickChecks = [];
     const checkboxChecks = [];
 
-    for (const action of actions || []) {
+    // Defensa adicional: aunque el Worker entregue acciones desordenadas,
+    // los clics del banco gap-match se ejecutan por gap_order ascendente.
+    const originalActions = [...(actions || [])];
+    const gapSequence = originalActions.filter(action => {
+      const control = indexedControls.get(Number(action.control_index));
+      return action.action === "click" &&
+        control?.matches?.(".drag_element.gap_match_drag") &&
+        Number.isFinite(Number(action.gap_order));
+    });
+    const orderedActions = gapSequence.length > 1
+      ? [
+          ...gapSequence.sort((a, b) => Number(a.gap_order) - Number(b.gap_order)),
+          ...originalActions.filter(action => !gapSequence.includes(action))
+        ]
+      : originalActions;
+
+    for (const action of orderedActions) {
       const element = indexedControls.get(
         Number(action.control_index)
       );
@@ -2756,6 +2772,10 @@
             applied++;
             details.push("Clic de selección enviado: " +
               String(target.innerText || target.textContent || "").trim());
+
+            // Cambridge actualiza el siguiente hueco tras cada ficha.
+            // Dar tiempo al cambio antes de ejecutar la siguiente palabra.
+            await new Promise(resolve => setTimeout(resolve, 180));
           } catch (error) {
             skipped.push("No se pudo seleccionar la palabra: " +
               (error?.message || "error"));
@@ -3196,7 +3216,7 @@
           return;
         }
 
-        const applied = applyActions(
+        const applied = await applyActions(
           result.actions,
           openedDropdownKeys,
           snapshot.controls
