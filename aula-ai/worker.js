@@ -513,18 +513,12 @@ Reglas:
   - Si hay un único campo de texto visible y un espacio vacío, utiliza ese campo y no informes que la tarea está resuelta sin devolver fill.
   - No confundas este formato con el banco interactivo gap-match: solo haz clic en palabras cuando la actividad realmente las presenta como controles interactivos para colocar/seleccionar.
   - Escribe únicamente la palabra o frase que completa la oración, no la transcripción completa del audio.
-- En ejercicios de completar oraciones, diálogos o conversaciones con un banco de palabras, identifica por separado todos los espacios vacíos visibles, todas las fichas disponibles y las palabras sobrantes indicadas por la consigna.
-- CASO MULTIESPACIO CON PALABRAS EXTRA: "There are three extra words" NO significa que debas responder solo tres espacios ni seleccionar tres opciones; significa que algunas fichas quedarán sin usar. Cuenta los espacios reales visibles.
-- Si hay varios controles Cambridge gap_match_gap_view/dropzone/answer-slot y fichas gap_match_drag/word/token/clickable, crea una correspondencia espacio -> frase completa -> palabra correcta antes de hacer clic. Usa el diálogo completo, no cada frase aislada.
-- Cuando detectes controles Cambridge con clases gap_match_drag y gap_match_gap_view, NO uses action "drag": basta un clic en la palabra del banco para que Cambridge la coloque en el espacio activo.
-- Devuelve una acción "click" por cada espacio que puedas resolver con certeza, usando el control_index de la ficha correcta. No envíes target_control_index ni intentes arrastrar.
-- Cada ficha física se usa como máximo una vez, salvo que la actividad permita reutilizarla. No repitas control_index. No selecciones fichas sobrantes solo para alcanzar un número.
-- Antes de generar clics, resuelve el ejercicio en una tabla mental con una fila por cada hueco: número/posición del hueco, oración completa con el hueco, estructura gramatical que falta, palabra candidata y comprobación de sentido dentro del diálogo.
-- Elige las palabras por la oración completa y por la coherencia de TODA la conversación: considera quién habla, qué pregunta se hizo, qué respuesta corresponde, referencias como "myself/yourself", pronombres, tiempos verbales, colocaciones y expresiones naturales. No elijas una palabra solo porque encaja localmente si el diálogo deja de tener sentido.
-- Después de resolver todos los huecos, ejecuta los clics estrictamente en el orden físico de los espacios: primera línea de diálogo a última y, dentro de cada línea, de izquierda a derecha. No ordenes los clics por la posición de las fichas en el banco ni por el orden en que la IA descubrió las respuestas.
-- Si hay N espacios vacíos, devuelve hasta N clics distintos, uno por hueco resoluble, en ese orden de lectura. Antes de finalizar, simula la conversación completa sustituyendo todos los huecos y comprueba que las frases resultantes sean gramaticales, naturales y coherentes entre sí.
-- Si dos palabras parecen posibles, compara cuál completa mejor la oración y el diálogo completo. Si no puedes decidir con evidencia suficiente, deja ese hueco sin seleccionar y explica por qué; no fuerces una respuesta.
-- Si no puedes relacionar una ficha con un espacio con seguridad, no la selecciones; explica qué espacio queda pendiente. No declares completa la actividad si solo respondiste una parte.
+- En ejercicios de completar oraciones con un banco de palabras, identifica las palabras disponibles y cada espacio vacío.
+- Cuando detectes controles Cambridge con clases gap_match_drag y gap_match_gap_view, NO uses action "drag". El usuario confirma que en esta actividad basta hacer un clic en la palabra del banco para que Cambridge la coloque en el espacio activo.
+- Devuelve action "click" con el control_index exacto de la palabra correcta del banco. No envíes target_control_index ni intentes arrastrar.
+- Usa la oración asociada al espacio para decidir qué palabra elegir. Para "It's ___ today. Let's go to the swimming pool.", selecciona "boiling".
+- Devuelve una acción de clic por cada palabra que se pueda colocar con certeza; no pulses espacios ni botones de navegación.
+- Devuelve una acción por cada espacio que puedas resolver con certeza. No reutilices una palabra ya colocada, salvo que el ejercicio indique que puede reutilizarse.
 - Los controles type button, clickable, word, token, choice o answer-option pueden ser opciones de clic en otras actividades, pero no confundas esos controles con los draggables de Cambridge gap-match.
 - No elijas por parecido parcial ni inventes índices.
 - Si el espacio se completa automáticamente al hacer clic en la palabra, no intentes escribir directamente en el espacio. Si hay que seleccionar primero el espacio y después la palabra, usa los controles del espacio y de la palabra en el orden que indique claramente la interfaz; no adivines.
@@ -624,17 +618,6 @@ ${JSON.stringify(controls)}
   );
   const multiSelectPrompt =
     /choose\s+all|select\s+all|all\s+that\s+apply|choose\s+the\s+correct\s+answers|select\s+the\s+correct\s+answers|more\s+than\s+one|marca\s+todas|varias\s+respuestas/i.test(pageText);
-  const wordBankGapControls = controls.filter(control =>
-    /gap_match_gap_view|drop.?target|answer.?slot|blank/i.test(String(control.className || "") + " " + String(control.cambridgeInteraction || "") + " " + String(control.type || ""))
-  );
-  const wordBankTileControls = controls.filter(control =>
-    /gap_match_drag|drag.?source/i.test(String(control.className || "") + " " + String(control.cambridgeInteraction || "")) ||
-    /^(word|token|clickable|button|choice|answer-option)$/i.test(String(control.type || ""))
-  );
-  const multiGapWordBankTask =
-    wordBankGapControls.length >= 2 &&
-    wordBankTileControls.length >= 2 &&
-    /(complete|fill|conversation|dialogue|gap|blank|extra\\s+words)/i.test(pageText);
   const lowConfidence = proposedActions.some(action =>
     Number.isFinite(Number(action.confidence)) &&
     Number(action.confidence) < 0.82
@@ -647,7 +630,6 @@ ${JSON.stringify(controls)}
     dropdownControls.length >= 2 ||
     isListeningTextGap ||
     (multiSelectPrompt && checkboxControls.length >= 2) ||
-    multiGapWordBankTask ||
     writableControls.length >= 2 ||
     (audioText && (
       (multiSelectPrompt && checkboxControls.length >= 2) ||
@@ -689,7 +671,6 @@ ${JSON.stringify(controls)}
         "Revisa esta actividad independientemente. No aceptes automáticamente la propuesta inicial.",
         "Devuelve únicamente JSON: {actions:[{control_index,action,value,question,explanation,confidence}],summary,stop_reason}. Usa solo índices proporcionados.",
         "En selección múltiple, marca todas las respuestas correctas y ninguna incorrecta. No pulses casillas ya marcadas.",
-        "BANCO DE PALABRAS CON VARIOS ESPACIOS: cuenta los espacios reales visibles mediante gap_match_gap_view/dropzone/answer-slot y relaciónalos con las frases completas del diálogo. Las palabras extra son fichas sobrantes, no la cantidad de huecos. Devuelve un click distinto por cada espacio resoluble, en orden de lectura, con fichas físicas distintas y sin repetir control_index. Revisa gramática y sentido global; no te detengas tras el primer hueco.",
         "MODO DESPLEGABLES: si hay controles type select, resuelve cada select por separado y devuelve una acción select por cada hueco resoluble. El value debe coincidir exactamente con el texto o value de una opción de ESE control. Usa options, nearby_text, label, select_order y el texto completo para no mezclar huecos. Si hay tres selects, intenta responder los tres; no devuelvas cero acciones si las opciones y el contexto permiten resolverlos. Nunca uses click sobre un select nativo.",
         "Si el control es combobox personalizado, respeta dropdown=true: abre solo ese cuadro si está cerrado; si las opciones están disponibles, elige la opción exacta asociada a ese cuadro. No confundas opciones de menús distintos.",
         "En dos o tres campos escritos, crea una correspondencia individual text_field_order -> pregunta -> respuesta y devuelve un fill distinto para cada campo resoluble. No omitas silenciosamente el segundo o tercer campo, no repitas índices ni pongas varias respuestas en una sola casilla. En listening, usa la transcripción; en imagen, combina la imagen y el texto.",
