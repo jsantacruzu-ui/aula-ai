@@ -2,7 +2,7 @@
 // ==UserScript==
 // @name         Aula AI - Asistente multimedia
 // @namespace    https://aula-ai.jsantacruzu.workers.dev/
-// @version      0.3.57
+// @version      0.3.58
 // @description  Asistente que reproduce y escucha audio, analiza imágenes y vídeos y responde actividades.
 // @author       Aula AI
 // @homepageURL  https://aula-ai.jsantacruzu.workers.dev/
@@ -2075,6 +2075,32 @@
     return null;
   }
 
+  function resolveNativeSelect(element) {
+    if (!element) return null;
+    if (element.tagName === "SELECT") return element;
+    if (element.tagName === "OPTION") {
+      const parentSelect = element.closest("select");
+      if (parentSelect && !parentSelect.disabled) return parentSelect;
+    }
+
+    const enabledSelects = node =>
+      [...(node?.querySelectorAll?.("select:not([disabled])") || [])];
+
+    const descendants = enabledSelects(element);
+    if (descendants.length === 1) return descendants[0];
+    if (descendants.length > 1) return null;
+
+    // Cambridge puede indexar un wrapper visual en vez del SELECT nativo.
+    // Solo se usa un antecesor cercano cuando contiene un único SELECT.
+    let ancestor = element.parentElement;
+    for (let depth = 0; ancestor && depth < 4; depth++, ancestor = ancestor.parentElement) {
+      const selects = enabledSelects(ancestor);
+      if (selects.length === 1) return selects[0];
+      if (selects.length > 1) break;
+    }
+    return null;
+  }
+
   function applyActions(actions, openedDropdownKeys = new Set(), controlMetadata = []) {
     let applied = 0;
     const details = [];
@@ -2105,17 +2131,18 @@
       // Los menús nativos de Cambridge pueden devolver una acción "click"
       // con el texto elegido. En un SELECT, un clic solo abre el menú: hay que
       // asignar la opción real y notificar input/change al framework.
-      const nestedSelects = element.tagName === "SELECT"
-        ? [element]
-        : isCustomDropdown(element)
-        ? [...(element.querySelectorAll?.("select:not([disabled])") || [])]
-        : [];
-      const targetSelect = nestedSelects.length === 1 ? nestedSelects[0] : null;
+      const targetSelect = resolveNativeSelect(element);
 
       if (
         targetSelect &&
         (action.action === "select" || action.action === "click")
       ) {
+        if (!value && action.action === "click") {
+          targetSelect.focus({ preventScroll: true });
+          targetSelect.click();
+          openedDropdowns.push("desplegable nativo");
+          continue;
+        }
         if (!value) {
           skipped.push("desplegable " + action.control_index + ": la IA no indicó una opción concreta");
           continue;
@@ -2663,6 +2690,12 @@
         } catch (error) {
           skipped.push("control " + action.control_index + ": error al simular el clic (" + (error?.message || "desconocido") + ")");
         }
+      } else {
+        skipped.push(
+          "control " + action.control_index + ": acción no compatible (" +
+          String(action.action || "sin tipo") + "), elemento " +
+          String(element.tagName || "desconocido").toLowerCase()
+        );
       }
     }
 
@@ -3122,13 +3155,21 @@
         const applyDiagnostic = applied.skipped.length
           ? "\nDetalle técnico: " + applied.skipped.slice(0, 4).join("; ")
           : "";
+        const actionDiagnostic = (result.actions || []).slice(0, 4).map(action => {
+          const control = snapshot.controls.find(item =>
+            Number(item.control_index) === Number(action.control_index)
+          );
+          return "#" + action.control_index + " " + String(action.action || "?") +
+            " [" + String(control?.type || control?.tag || "sin tipo") + "]" +
+            (action.value ? " → " + String(action.value).slice(0, 45) : "");
+        }).join(" | ");
 
         report(
           runId,
           applied.applied > 0
             ? `Pregunta ${step}: ${applied.applied} respuesta(s) colocada(s). ` +
               `${result.summary || ""}${applyDiagnostic}`
-            : `Pregunta ${step}: Cambridge no confirmó ninguna respuesta colocada. La explicación de la IA no se toma como una selección realizada.${applyDiagnostic}`
+            : `Pregunta ${step}: Cambridge no confirmó ninguna respuesta colocada. La IA propuso ${(result.actions || []).length} acción(es).\nAcciones: ${actionDiagnostic || "ninguna"}${applyDiagnostic || "\nNo se registró una acción ejecutable; revisa el índice y el tipo de control detectado."}`
         );
 
         if (
