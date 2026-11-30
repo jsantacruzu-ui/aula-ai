@@ -2,7 +2,7 @@
 // ==UserScript==
 // @name         Aula AI - Asistente multimedia
 // @namespace    https://aula-ai.jsantacruzu.workers.dev/
-// @version      0.3.54
+// @version      0.3.55
 // @description  Asistente que reproduce y escucha audio, analiza imágenes y vídeos y responde actividades.
 // @author       Aula AI
 // @homepageURL  https://aula-ai.jsantacruzu.workers.dev/
@@ -434,91 +434,6 @@
     return options.slice(0, 40);
   }
 
-  function findDropdownOptionElement(element, desiredText, controlMetadata = []) {
-    if (!element || !desiredText) return null;
-    const doc = element.ownerDocument || document;
-    const references = [
-      element.getAttribute("aria-controls"),
-      element.getAttribute("aria-owns")
-    ].filter(Boolean);
-    let containers = references.flatMap(reference =>
-      reference.split(/\\s+/).map(id => doc.getElementById(id)).filter(Boolean)
-    );
-
-    if (!containers.length) {
-      containers = [...doc.querySelectorAll(
-        '[role="listbox"],[role="menu"],[class*="dropdown-menu" i],[class*="select-menu" i]'
-      )].filter(isVisible);
-    }
-    if (!containers.length) return null;
-
-    // Cambridge puede anidar [role=listbox] dentro de .dropdown-menu.
-    // Un mismo menú no debe contarse como dos listas independientes.
-    containers = [...new Set(containers)].filter(container =>
-      !containers.some(other => other !== container && other.contains(container))
-    );
-
-    const normalize = text => String(text || "")
-      .normalize("NFKC").replace(/\\s+/g, " ").trim().toLocaleLowerCase();
-    const metadata = Array.isArray(controlMetadata)
-      ? controlMetadata.find(item => Number(item.control_index) === Number(element.getAttribute("data-aula-ai-index")))
-      : null;
-    const localContext = String(metadata?.nearby_text || metadata?.label || "");
-    const followsModal = /\\b(may|might|can|could|should|must|will|would)\\b/i.test(localContext);
-
-    const choices = [];
-    const original = normalize(desiredText);
-    const candidatesToTry = [];
-    if (followsModal) {
-      const modalPrefix = /^(?:may|might|can|could|should|must|will|would)\\s+(.+)$/i;
-      const prefixMatch = original.match(modalPrefix);
-      if (prefixMatch?.[1]) candidatesToTry.push(prefixMatch[1]);
-      if (/ies$/.test(original)) candidatesToTry.push(original.replace(/ies$/, "y"));
-      if (/s$/.test(original) && !/(ss|us|is)$/.test(original)) candidatesToTry.push(original.slice(0, -1));
-      if (/ed$/.test(original)) candidatesToTry.push(original.slice(0, -2), original.slice(0, -1));
-      if (/ing$/.test(original)) {
-        const stem = original.slice(0, -3);
-        candidatesToTry.push(stem, stem + "e");
-      }
-    }
-    candidatesToTry.push(original);
-
-    for (const container of containers) {
-      const selector = '[role="option"],[role="menuitem"],option,li,[data-value],button,[onclick],[tabindex],[class*="option" i],[class*="choice" i]';
-      const nodes = new Set([
-        ...(container.matches(selector) ? [container] : []),
-        ...container.querySelectorAll(selector),
-        ...container.querySelectorAll("*")
-      ]);
-      for (const node of nodes) {
-        if (!isVisible(node)) continue;
-        const text = normalize(
-          node.getAttribute("aria-label") ||
-          node.getAttribute("data-value") ||
-          node.innerText ||
-          node.textContent ||
-          ""
-        );
-        if (!text || text.length > 180) continue;
-        const index = candidatesToTry.indexOf(text);
-        if (index < 0) continue;
-        choices.push({ node, text, index, container });
-      }
-    }
-
-    choices.sort((a, b) => a.index - b.index);
-    for (const candidateText of candidatesToTry) {
-      const matchingContainers = new Set(
-        choices.filter(item => item.text === candidateText).map(item => item.container)
-      );
-      // Evitar seleccionar por texto si dos menús distintos muestran la
-      // misma opción y no existe vínculo ARIA que los relacione.
-      if (!references.length && matchingContainers.size > 1) continue;
-      const found = choices.find(item => item.text === candidateText);
-      if (found) return found.node;
-    }
-    return null;
-  }
 
   function openNextDropdown(openedDropdownKeys) {
     // No abrir otra lista mientras ya haya un menú de opciones visible.
@@ -2091,8 +2006,15 @@
       // Los menús nativos de Cambridge pueden devolver una acción "click"
       // con el texto elegido. En un SELECT, un clic solo abre el menú: hay que
       // asignar la opción real y notificar input/change al framework.
+      const nestedSelects = targetSelect.tagName === "SELECT"
+        ? [element]
+        : isCustomDropdown(element)
+        ? [...(element.querySelectorAll?.("select:not([disabled])") || [])]
+        : [];
+      const targetSelect = nestedSelects.length === 1 ? nestedSelects[0] : null;
+
       if (
-        element.tagName === "SELECT" &&
+        targetSelect &&
         (action.action === "select" || action.action === "click")
       ) {
         if (!value) {
@@ -2102,12 +2024,12 @@
 
         const normalizeOptionText = text => String(text || "")
           .normalize("NFKC")
-          .replace(/\\s+/g, " ")
+          .replace(/\s+/g, " ")
           .trim()
           .toLocaleLowerCase();
 
         const wanted = normalizeOptionText(value);
-        let option = [...element.options].find(item =>
+        let option = [...targetSelect.options].find(item =>
           normalizeOptionText(item.text) === wanted ||
           normalizeOptionText(item.value) === wanted
         );
@@ -2139,7 +2061,7 @@
             baseCandidates.push(stem, stem + "e");
           }
           const baseOption = baseCandidates
-            .map(candidate => [...element.options].find(item =>
+            .map(candidate => [...targetSelect.options].find(item =>
               normalizeOptionText(item.text) === candidate ||
               normalizeOptionText(item.value) === candidate
             ))
@@ -2159,7 +2081,7 @@
         try {
           const doc = element.ownerDocument || document;
           const view = doc.defaultView || window;
-          element.focus({ preventScroll: true });
+          targetSelect.focus({ preventScroll: true });
 
           // Usar el setter nativo evita el rastreador de value que algunos
           // frameworks instalan en la instancia del elemento.
@@ -2167,19 +2089,19 @@
             ? Object.getOwnPropertyDescriptor(view.HTMLSelectElement.prototype, "value")?.set
             : null;
           if (nativeSetter) nativeSetter.call(element, option.value);
-          else element.value = option.value;
+          else targetSelect.value = option.value;
 
-          element.dispatchEvent(new view.Event("input", {
+          targetSelect.dispatchEvent(new view.Event("input", {
             bubbles: true, composed: true
           }));
-          element.dispatchEvent(new view.Event("change", {
+          targetSelect.dispatchEvent(new view.Event("change", {
             bubbles: true, composed: true
           }));
 
-          const selected = element.options[element.selectedIndex];
+          const selected = targetSelect.options[targetSelect.selectedIndex];
           const confirmed = !!selected &&
             normalizeOptionText(selected.text) === normalizeOptionText(option.text) &&
-            String(element.value) === String(option.value);
+            String(targetSelect.value) === String(option.value);
 
           if (!confirmed) {
             skipped.push("Cambridge no confirmó la opción \"" + option.text +
@@ -2389,24 +2311,42 @@
         const key = dropdownStableKey(element);
         const expanded = element.getAttribute("aria-expanded") === "true";
 
-        // Primero buscar una opción ya visible. Cambridge puede mostrar el
-        // menú aunque aria-expanded siga en false o el control se haya vuelto
-        // a renderizar; no debemos volver a pulsarlo y cerrar la lista.
-        const visibleOption = value
-          ? findDropdownOptionElement(element, value, controlMetadata)
-          : null;
-
-        if (visibleOption) {
-          visibleOption.click();
-          applied++;
-          details.push(action.question || "Opción seleccionada: " + value);
-        } else if (!expanded && !openedDropdownKeys.has(key)) {
+        if (!expanded && !openedDropdownKeys.has(key)) {
           element.click();
           openedDropdownKeys.add(key);
           openedDropdowns.push("lista desplegable");
-        } else if (value) {
-          skipped.push("no se encontró la opción \"" + value +
-            "\" dentro del menú de este desplegable");
+        } else {
+          const doc = element.ownerDocument || document;
+          const references = [
+            element.getAttribute("aria-controls"),
+            element.getAttribute("aria-owns")
+          ].filter(Boolean).flatMap(reference => reference.split(/\s+/));
+
+          let containers = references
+            .map(id => doc.getElementById(id))
+            .filter(Boolean);
+
+          if (!containers.length) {
+            containers = [...doc.querySelectorAll(
+              '[role="listbox"],[role="menu"],[class*="dropdown-menu" i],[class*="select-menu" i]'
+            )].filter(isVisible);
+          }
+
+          const candidates = containers.flatMap(container => [
+            ...(container.matches('[role="option"],[role="menuitem"],option,li,[data-value],button,[class*="option" i],[class*="choice" i]') ? [container] : []),
+            ...container.querySelectorAll('[role="option"],[role="menuitem"],option,li,[data-value],button,[class*="option" i],[class*="choice" i]')
+          ]);
+
+          const optionElement = candidates.find(candidate =>
+            isVisible(candidate) &&
+            String(candidate.innerText || candidate.textContent || "").trim().toLowerCase() === value.toLowerCase()
+          );
+
+          if (optionElement) {
+            optionElement.click();
+            applied++;
+            details.push(action.question || "Opción seleccionada");
+          }
         }
 
       } else if (
@@ -2477,23 +2417,14 @@
         if (isCustomDropdown(target)) {
           const expanded = target.getAttribute("aria-expanded") === "true";
           const key = dropdownStableKey(target);
-          const visibleOption = value
-            ? findDropdownOptionElement(target, value, controlMetadata)
-            : null;
 
-          if (visibleOption) {
-            visibleOption.click();
-            applied++;
-            details.push("Opción seleccionada: " + value);
-          } else if (!expanded && !openedDropdownKeys.has(key)) {
+          if (!expanded && !openedDropdownKeys.has(key)) {
             target.click();
             openedDropdownKeys.add(key);
             openedDropdowns.push(label || "lista desplegable");
             break;
-          } else if (value) {
-            skipped.push("no se encontró la opción \"" + value +
-              "\" dentro del menú de este desplegable");
           }
+
           continue;
         }
 
