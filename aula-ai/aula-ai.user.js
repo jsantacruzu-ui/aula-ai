@@ -2,7 +2,7 @@
 // ==UserScript==
 // @name         Aula AI - Asistente multimedia
 // @namespace    https://aula-ai.jsantacruzu.workers.dev/
-// @version      0.3.52
+// @version      0.3.53
 // @description  Asistente que reproduce y escucha audio, analiza imágenes y vídeos y responde actividades.
 // @author       Aula AI
 // @homepageURL  https://aula-ai.jsantacruzu.workers.dev/
@@ -2383,22 +2383,24 @@
         const key = dropdownStableKey(element);
         const expanded = element.getAttribute("aria-expanded") === "true";
 
-        if (!expanded && !openedDropdownKeys.has(key)) {
+        // Primero buscar una opción ya visible. Cambridge puede mostrar el
+        // menú aunque aria-expanded siga en false o el control se haya vuelto
+        // a renderizar; no debemos volver a pulsarlo y cerrar la lista.
+        const visibleOption = value
+          ? findDropdownOptionElement(element, value, controlMetadata)
+          : null;
+
+        if (visibleOption) {
+          visibleOption.click();
+          applied++;
+          details.push(action.question || "Opción seleccionada: " + value);
+        } else if (!expanded && !openedDropdownKeys.has(key)) {
           element.click();
           openedDropdownKeys.add(key);
           openedDropdowns.push("lista desplegable");
-        } else {
-          const optionElement = findDropdownOptionElement(
-            element, value, controlMetadata
-          );
-          if (!optionElement) {
-            skipped.push("no se encontró la opción \"" + value +
-              "\" dentro del menú de este desplegable");
-            continue;
-          }
-          optionElement.click();
-          applied++;
-          details.push(action.question || "Opción seleccionada: " + value);
+        } else if (value) {
+          skipped.push("no se encontró la opción \"" + value +
+            "\" dentro del menú de este desplegable");
         }
 
       } else if (
@@ -2469,26 +2471,22 @@
         if (isCustomDropdown(target)) {
           const expanded = target.getAttribute("aria-expanded") === "true";
           const key = dropdownStableKey(target);
+          const visibleOption = value
+            ? findDropdownOptionElement(target, value, controlMetadata)
+            : null;
 
-          if (!expanded && !openedDropdownKeys.has(key)) {
+          if (visibleOption) {
+            visibleOption.click();
+            applied++;
+            details.push("Opción seleccionada: " + value);
+          } else if (!expanded && !openedDropdownKeys.has(key)) {
             target.click();
             openedDropdownKeys.add(key);
             openedDropdowns.push(label || "lista desplegable");
             break;
-          }
-
-          if (value) {
-            const optionElement = findDropdownOptionElement(
-              target, value, controlMetadata
-            );
-            if (optionElement) {
-              optionElement.click();
-              applied++;
-              details.push("Opción seleccionada: " + value);
-            } else {
-              skipped.push("no se encontró la opción \"" + value +
-                "\" dentro del menú de este desplegable");
-            }
+          } else if (value) {
+            skipped.push("no se encontró la opción \"" + value +
+              "\" dentro del menú de este desplegable");
           }
           continue;
         }
