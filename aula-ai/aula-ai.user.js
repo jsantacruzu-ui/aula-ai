@@ -2,7 +2,7 @@
 // ==UserScript==
 // @name         Aula AI - Asistente multimedia
 // @namespace    https://aula-ai.jsantacruzu.workers.dev/
-// @version      0.3.55
+// @version      0.3.56
 // @description  Asistente que reproduce y escucha audio, analiza imágenes y vídeos y responde actividades.
 // @author       Aula AI
 // @homepageURL  https://aula-ai.jsantacruzu.workers.dev/
@@ -2006,7 +2006,7 @@
       // Los menús nativos de Cambridge pueden devolver una acción "click"
       // con el texto elegido. En un SELECT, un clic solo abre el menú: hay que
       // asignar la opción real y notificar input/change al framework.
-      const nestedSelects = targetSelect.tagName === "SELECT"
+      const nestedSelects = element.tagName === "SELECT"
         ? [element]
         : isCustomDropdown(element)
         ? [...(element.querySelectorAll?.("select:not([disabled])") || [])]
@@ -2041,10 +2041,10 @@
           ? controlMetadata.find(item => Number(item.control_index) === Number(action.control_index))
           : null;
         const localContext = String(metadata?.nearby_text || metadata?.label || "");
-        const followsModal = /\\b(may|might|can|could|should|must|will|would)\\b/i.test(localContext);
+        const followsModal = /\b(may|might|can|could|should|must|will|would)\b/i.test(localContext);
         let grammarCorrection = "";
         if (option && followsModal) {
-          const modalPrefix = /^(?:may|might|can|could|should|must|will|would)\\s+(.+)$/i;
+          const modalPrefix = /^(?:may|might|can|could|should|must|will|would)\s+(.+)$/i;
           const prefixMatch = normalizeOptionText(option.text).match(modalPrefix);
           const baseCandidates = [];
           if (prefixMatch?.[1]) baseCandidates.push(prefixMatch[1]);
@@ -2088,7 +2088,7 @@
           const nativeSetter = view.HTMLSelectElement
             ? Object.getOwnPropertyDescriptor(view.HTMLSelectElement.prototype, "value")?.set
             : null;
-          if (nativeSetter) nativeSetter.call(element, option.value);
+          if (nativeSetter) nativeSetter.call(targetSelect, option.value);
           else targetSelect.value = option.value;
 
           targetSelect.dispatchEvent(new view.Event("input", {
