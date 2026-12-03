@@ -2,7 +2,7 @@
 // ==UserScript==
 // @name         Aula AI - Asistente multimedia
 // @namespace    https://aula-ai.jsantacruzu.workers.dev/
-// @version      0.3.64
+// @version      0.3.65
 // @description  Asistente que reproduce y escucha audio, analiza imágenes y vídeos y responde actividades.
 // @author       Aula AI
 // @homepageURL  https://aula-ai.jsantacruzu.workers.dev/
@@ -624,6 +624,12 @@
       '[role="textbox"]',
       '[draggable="true"]',
       '[data-draggable="true"]',
+      // Los ejercicios Cambridge de letras pueden usar clases gap-match sin
+      // el atributo draggable ni cursor:pointer en la ficha.
+      '.drag_element',
+      '.gap_match_drag',
+      '.gap_match_gap_view',
+      '[class*="letter" i]',
       '[data-testid*="word" i]',
       '[data-testid*="token" i]',
       '[class*="word" i]',
@@ -931,8 +937,13 @@
           className: className.slice(0, 180),
           // Señal para actividades de formar palabras haciendo clic en fichas/letras.
           letter_candidate:
-            semanticClickable &&
             isSingleLetterTile &&
+            (
+              semanticClickable ||
+              cambridgeDraggable ||
+              element.classList?.contains("drag_element") ||
+              element.classList?.contains("letter")
+            ) &&
             !isTextEntry &&
             !isCheckboxControl &&
             !customDropdown &&
