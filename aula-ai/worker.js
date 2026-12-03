@@ -611,6 +611,24 @@ ${JSON.stringify(controls)}
   // Mantener precisión alta sin duplicar cada consulta: revisar por segunda
   // vez solo actividades complejas, ambiguas o con varias respuestas.
   const proposedActions = Array.isArray(parsed.actions) ? parsed.actions : [];
+  const gapBankControlIndices = new Set(
+    controls
+      .filter(control => control.cambridgeInteraction === "drag-source")
+      .map(control => Number(control.control_index))
+  );
+  const initialGapClickActions = proposedActions.filter(action =>
+    action.action === "click" &&
+    gapBankControlIndices.has(Number(action.control_index))
+  );
+  const initialGapOrderByControl = new Map(
+    initialGapClickActions.map((action, index) => [
+      Number(action.control_index),
+      action.gap_order !== undefined && action.gap_order !== null &&
+        Number.isFinite(Number(action.gap_order))
+        ? Number(action.gap_order)
+        : index + 1
+    ])
+  );
   const dropdownControls = controls.filter(control =>
     control.type === "select" || control.dropdown === true || control.type === "combobox"
   );
@@ -717,14 +735,11 @@ ${JSON.stringify(controls)}
       ], 1200);
       const reviewed = parseFirstJsonObject(reviewRaw);
       if (reviewed && Array.isArray(reviewed.actions) && reviewed.actions.length) {
-        const initialGapOrder = new Map(
-          proposedActions
-            .filter(action => action.action === "click" && Number.isFinite(Number(action.gap_order)))
-            .map(action => [Number(action.control_index), Number(action.gap_order)])
-        );
         parsed.actions = reviewed.actions.map(action => ({
           ...action,
-          gap_order: action.gap_order ?? initialGapOrder.get(Number(action.control_index))
+          gap_order: action.gap_order !== undefined && action.gap_order !== null
+            ? action.gap_order
+            : initialGapOrderByControl.get(Number(action.control_index))
         }));
         parsed.summary = reviewed.summary || "Respuesta revisada independientemente.";
         parsed.stop_reason = reviewed.stop_reason || "";
@@ -772,11 +787,30 @@ ${JSON.stringify(controls)}
       .map(control => Number(control.gap_answer_order))
       .filter(Number.isFinite)
       .sort((a, b) => a - b);
-    const actualOrders = gapClicks
-      .map(action => Number(action.gap_order));
     const uniqueWordControls = new Set(
       gapClicks.map(action => Number(action.control_index))
     );
+
+    const hasNoExplicitGapOrder = gapClicks.length > 0 &&
+      gapClicks.every(action =>
+        action.gap_order === undefined ||
+        action.gap_order === null ||
+        action.gap_order === ""
+      );
+
+    if (
+      hasNoExplicitGapOrder &&
+      gapClicks.length === emptyGapTargets.length &&
+      uniqueWordControls.size === gapClicks.length
+    ) {
+      // El modelo ha devuelto una acción por hueco y en orden de oración,
+      // tal como exige el prompt. Completar el metadato que omitió.
+      gapClicks.forEach((action, index) => {
+        action.gap_order = index + 1;
+      });
+    }
+
+    const actualOrders = gapClicks.map(action => Number(action.gap_order));
     const uniqueGapOrders = new Set(actualOrders);
     const completeOrderedSet =
       gapClicks.length === emptyGapTargets.length &&
@@ -797,12 +831,19 @@ ${JSON.stringify(controls)}
       // No ejecutar una secuencia incompleta ni ambiguamente ordenada:
       // una selección parcial podría dejar la oración en un orden incorrecto.
       parsed.actions = otherActions;
+      const missingOrder = gapClicks.filter(action =>
+        !Number.isFinite(Number(action.gap_order))
+      ).length;
+      const missingCount = Math.max(0, emptyGapTargets.length - gapClicks.length);
+      const duplicateWords = gapClicks.length - uniqueWordControls.size;
       parsed.stop_reason =
-        "El ejercicio tiene " + emptyGapTargets.length +
-        " huecos vacíos, pero la propuesta no contiene una ficha distinta " +
-        "y un gap_order único para cada hueco. No se ejecutaron clics parciales.";
+        "Banco de palabras: " + emptyGapTargets.length + " huecos vacíos, " +
+        gapMatchBank.length + " fichas y " + gapClicks.length +
+        " clics propuestos. Faltan " + missingCount +
+        " selecciones, " + missingOrder + " órdenes y " + duplicateWords +
+        " índices están repetidos. No se ejecutaron clics parciales.";
       parsed.summary =
-        "Banco de palabras detectado. Falta resolver y ordenar todas las palabras antes de hacer clic.";
+        "La propuesta no contiene una secuencia completa y ordenada para todos los huecos.";
     }
   }
 
