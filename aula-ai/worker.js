@@ -359,6 +359,32 @@ async function handleSolve(body, env, session) {
 
   const images = validateImages(body.images);
 
+  // Detectar explícitamente rompecabezas de letras antes de construir el
+  // prompt. Cambridge puede enviar las fichas como gap_match_drag con texto
+  // de una letra, pero sin la marca letter_candidate del userscript antiguo.
+  const letterOrderingInstruction =
+    /put the letters in (?:the )?(?:correct|right) order|order the letters|arrange the letters|letters in the correct order|letters in the right order|unscramble|ordena las letras|ordena las letras en el orden correcto/i.test(
+      pageText + " " + title
+    );
+  const isSingleLetter = value =>
+    /^[a-zñáéíóúü]$/i.test(String(value || "").normalize("NFKC").trim());
+  if (letterOrderingInstruction) {
+    for (const control of controls) {
+      const className = String(control.className || "").toLowerCase();
+      const isTile =
+        control.cambridgeInteraction === "drag-source" ||
+        /gap_match_drag|drag_element|letter/.test(className) ||
+        String(control.type || "").toLowerCase() === "draggable";
+      const visibleLetter = String(
+        control.letter_text || control.label || ""
+      ).normalize("NFKC").replace(/\\s+/g, " ").trim();
+      if (isTile && isSingleLetter(visibleLetter)) {
+        control.letter_candidate = true;
+        control.letter_text = visibleLetter;
+      }
+    }
+  }
+
   let audioText = String(
     body.audioText || ""
   ).trim().slice(0, 12000);
@@ -492,7 +518,8 @@ Reglas:
   - No confundas el menú de un cuadro con el de otro; nunca selecciones una opción perteneciente a un menú distinto.
   - No devuelvas click sobre el propio cuadro cuando sus opciones ya están abiertas y visibles.
 - NUEVO TIPO: formar una palabra ordenando letras mediante clics.
-  - Activa este modo cuando la instrucción diga "Look at the photo and put the letters in the correct order", "put the letters in the correct order", "order/arrange the letters", "unscramble" o equivalente, y existan controles letter_candidate.
+  - Activa este modo cuando la consigna diga "Look at the photo and put the letters in the correct order", "put the letters in the correct order", "order/arrange the letters", "unscramble" o equivalente. El Worker ya marca como letter_candidate las fichas Cambridge gap_match_drag cuyo texto visible sea una sola letra.
+  - Usa esos controles normalizados aunque la página no los haya marcado originalmente como letter_candidate.
   - Interpreta la imagen real y la consigna para identificar la palabra completa ANTES de pulsar ninguna ficha. Cuenta los espacios/cuadros vacíos: ese número es la longitud que debe tener la respuesta cuando los cuadros estén detectados.
   - Cada ficha letter_candidate representa una letra física concreta. Usa letter_text para leerla y control_index para elegir esa ficha exacta; no inventes letras ni escribas la palabra completa en un solo control.
   - Devuelve una acción "click" distinta por cada posición de la palabra. Incluye letter_order 1, 2, 3... en las acciones y ordena el array actions por letter_order ascendente. La primera acción debe ser la primera letra de la respuesta completa, la segunda la segunda letra, etc.
@@ -613,20 +640,48 @@ ${JSON.stringify(controls)}
 
   // Mantener precisión alta sin duplicar cada consulta: revisar por segunda
   // vez solo actividades complejas, ambiguas o con varias respuestas.
+  if (letterOrderingInstruction && !isLetterOrderingTask) {
+    console.warn(
+      "Aula AI: se detectó la consigna de ordenar letras, pero no suficientes fichas de una letra.",
+      {
+        draggableControls: controls.filter(control =>
+          control.cambridgeInteraction === "drag-source"
+        ).length,
+        letterCandidates: letterCandidateControls.length,
+        dropTargets: letterDropTargetControls.length,
+        controls: controls.length
+      }
+    );
+  }
+
   const proposedActions = Array.isArray(parsed.actions) ? parsed.actions : [];
-  const letterCandidateControls = controls.filter(control =>
-    control.letter_candidate === true &&
-    /^[a-zñáéíóúü]$/i.test(String(control.letter_text || control.label || "").trim())
-  );
+  const letterCandidateControls = controls.filter(control => {
+    const text = String(control.letter_text || control.label || "")
+      .normalize("NFKC").replace(/\\s+/g, " ").trim();
+    const classes = String(control.className || "").toLowerCase();
+    const isTile =
+      control.letter_candidate === true ||
+      control.cambridgeInteraction === "drag-source" ||
+      /gap_match_drag|drag_element|letter/.test(classes) ||
+      String(control.type || "").toLowerCase() === "draggable";
+    if (isTile && /^[a-zñáéíóúü]$/i.test(text)) {
+      control.letter_candidate = true;
+      control.letter_text = text;
+      return true;
+    }
+    return false;
+  });
   const letterDropTargetControls = controls.filter(control =>
     control.cambridgeInteraction === "drop-target" &&
     control.gap_filled !== true
   );
-  const letterOrderingInstruction =
-    /put the letters in (?:the )?(?:correct|right) order|order the letters|arrange the letters|letters in the correct order|letters in the right order|ordena las letras|ordena las letras en el orden correcto/i.test(pageText);
+  const letterStructureDetected =
+    letterCandidateControls.length >= 2 &&
+    letterDropTargetControls.length >= 2 &&
+    images.length > 0;
   const isLetterOrderingTask =
-    letterOrderingInstruction &&
-    letterCandidateControls.length >= 2;
+    letterCandidateControls.length >= 2 &&
+    (letterOrderingInstruction || letterStructureDetected);
   const expectedLetterCount =
     letterDropTargetControls.length || letterCandidateControls.length;
 
