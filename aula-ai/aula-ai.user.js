@@ -2,7 +2,7 @@
 // ==UserScript==
 // @name         Aula AI - Asistente multimedia
 // @namespace    https://aula-ai.jsantacruzu.workers.dev/
-// @version      0.3.61
+// @version      0.3.62
 // @description  Asistente que reproduce y escucha audio, analiza imágenes y vídeos y responde actividades.
 // @author       Aula AI
 // @homepageURL  https://aula-ai.jsantacruzu.workers.dev/
@@ -263,6 +263,15 @@
       if (!root.querySelectorAll) continue;
 
       for (const element of root.querySelectorAll("*")) {
+        // No inspeccionar el Shadow DOM del propio panel Aula AI: sus botones,
+        // listas de sesión y ajustes no pertenecen a la actividad de Cambridge.
+        if (
+          element.id === "aula-ai-userscript" ||
+          element.id === "aula-ai-floating"
+        ) {
+          continue;
+        }
+
         if (element.shadowRoot) roots.push(element.shadowRoot);
 
         if (element.tagName === "IFRAME" || element.tagName === "FRAME") {
