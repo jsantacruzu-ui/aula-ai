@@ -611,15 +611,26 @@ ${JSON.stringify(controls)}
   // Mantener precisión alta sin duplicar cada consulta: revisar por segunda
   // vez solo actividades complejas, ambiguas o con varias respuestas.
   const proposedActions = Array.isArray(parsed.actions) ? parsed.actions : [];
+  const gapDropTargetControls = controls.filter(control =>
+    control.cambridgeInteraction === "drop-target"
+  );
+  const emptyGapTargetCount = gapDropTargetControls.filter(control =>
+    control.gap_filled !== true
+  ).length;
   const gapBankControlIndices = new Set(
     controls
       .filter(control => control.cambridgeInteraction === "drag-source")
       .map(control => Number(control.control_index))
   );
-  const initialGapClickActions = proposedActions.filter(action =>
-    action.action === "click" &&
-    gapBankControlIndices.has(Number(action.control_index))
-  );
+  const initialGapClickActions = proposedActions
+    .filter(action =>
+      (action.action === "click" || action.action === "select") &&
+      gapBankControlIndices.has(Number(action.control_index))
+    )
+    .map(action => action.action === "select"
+      ? { ...action, action: "click" }
+      : action
+    );
   const initialGapOrderByControl = new Map(
     initialGapClickActions.map((action, index) => [
       Number(action.control_index),
@@ -735,14 +746,53 @@ ${JSON.stringify(controls)}
       ], 1200);
       const reviewed = parseFirstJsonObject(reviewRaw);
       if (reviewed && Array.isArray(reviewed.actions) && reviewed.actions.length) {
-        parsed.actions = reviewed.actions.map(action => ({
+        const reviewedActions = reviewed.actions.map(action => ({
           ...action,
+          action:
+            gapBankControlIndices.has(Number(action.control_index)) &&
+            action.action === "select"
+              ? "click"
+              : action.action,
           gap_order: action.gap_order !== undefined && action.gap_order !== null
             ? action.gap_order
             : initialGapOrderByControl.get(Number(action.control_index))
         }));
-        parsed.summary = reviewed.summary || "Respuesta revisada independientemente.";
-        parsed.stop_reason = reviewed.stop_reason || "";
+
+        if (emptyGapTargetCount >= 2 && gapBankControlIndices.size >= emptyGapTargetCount) {
+          const getGapActions = actions => actions.filter(action =>
+            action.action === "click" &&
+            gapBankControlIndices.has(Number(action.control_index))
+          );
+          const primaryGapActions = getGapActions(proposedActions);
+          const reviewedGapActions = getGapActions(reviewedActions);
+          const isCompleteGapSet = actions => {
+            const uniqueControls = new Set(
+              actions.map(action => Number(action.control_index))
+            );
+            return actions.length === emptyGapTargetCount &&
+              uniqueControls.size === emptyGapTargetCount;
+          };
+
+          // Una segunda revisión incompleta no debe reemplazar una secuencia
+          // primaria completa. Si el revisor entrega todas las fichas,
+          // entonces sí puede confirmar o corregir la selección.
+          if (
+            isCompleteGapSet(reviewedGapActions) ||
+            !isCompleteGapSet(primaryGapActions)
+          ) {
+            parsed.actions = reviewedActions;
+            parsed.summary = reviewed.summary || "Respuesta revisada independientemente.";
+            parsed.stop_reason = reviewed.stop_reason || "";
+          } else {
+            parsed.actions = proposedActions;
+            parsed.summary = (parsed.summary || "Secuencia inicial conservada.") +
+              " La segunda revisión no devolvió todos los huecos; se conservó la propuesta completa inicial.";
+          }
+        } else {
+          parsed.actions = reviewedActions;
+          parsed.summary = reviewed.summary || "Respuesta revisada independientemente.";
+          parsed.stop_reason = reviewed.stop_reason || "";
+        }
         precisionReview = "double-checked";
       } else {
         precisionReview = "review-unavailable";
@@ -756,9 +806,7 @@ ${JSON.stringify(controls)}
   // En bancos Cambridge de varios huecos, el clic en cada ficha rellena
   // el siguiente espacio activo. Ordenar por gap_order garantiza que la
   // secuencia de clics corresponda al orden de la oración.
-  const gapMatchTargets = controls.filter(control =>
-    control.cambridgeInteraction === "drop-target"
-  );
+  const gapMatchTargets = gapDropTargetControls;
   const emptyGapTargets = gapMatchTargets.filter(control =>
     control.gap_filled !== true
   );
@@ -774,12 +822,17 @@ ${JSON.stringify(controls)}
       gapMatchBank.map(control => Number(control.control_index))
     );
     const allActions = Array.isArray(parsed.actions) ? parsed.actions : [];
-    const gapClicks = allActions.filter(action =>
-      action.action === "click" &&
-      bankIndices.has(Number(action.control_index))
-    );
+    const gapClicks = allActions
+      .filter(action =>
+        (action.action === "click" || action.action === "select") &&
+        bankIndices.has(Number(action.control_index))
+      )
+      .map(action => action.action === "select"
+        ? { ...action, action: "click" }
+        : action
+      );
     const otherActions = allActions.filter(action => !(
-      action.action === "click" &&
+      (action.action === "click" || action.action === "select") &&
       bankIndices.has(Number(action.control_index))
     ));
 
