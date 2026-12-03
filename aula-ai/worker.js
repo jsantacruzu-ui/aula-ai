@@ -435,7 +435,8 @@ Devuelve SOLO JSON válido con esta estructura:
       "question": "pregunta breve",
       "explanation": "razón breve",
       "confidence": 0.0,
-      "gap_order": 1
+      "gap_order": 1,
+      "letter_order": 1
     }
   ],
   "summary": "resumen breve",
@@ -491,13 +492,15 @@ Reglas:
   - No confundas el menú de un cuadro con el de otro; nunca selecciones una opción perteneciente a un menú distinto.
   - No devuelvas click sobre el propio cuadro cuando sus opciones ya están abiertas y visibles.
 - NUEVO TIPO: formar una palabra ordenando letras mediante clics.
-  - Activa este modo solamente cuando la consigna o el texto visible indique formar/construir/deletrear una palabra, ordenar letras, unscramble, spell the word, put the letters in order o similar, y existan controles letter_candidate.
-  - Trata cada ficha de una sola letra como una pieza independiente. Interpreta primero la imagen/pista y determina la palabra completa antes de hacer clic.
-  - Devuelve una acción "click" por cada letra, en el orden exacto en que debe construirse la palabra. Usa el control_index de la ficha física correspondiente; no escribas la palabra completa en una sola ficha.
-  - Si una letra se repite, selecciona fichas distintas para cada aparición. No repitas el mismo control_index ni inventes letras que no estén disponibles.
-  - No ordenes alfabéticamente: ordena para formar la palabra que responde a la pista. Respeta el idioma de la actividad.
-  - Si hay más fichas que letras necesarias, deja sin pulsar las sobrantes. Si no puedes identificar la palabra con seguridad, no hagas clic y explica la pista que falta.
-  - No actives este modo para preguntas de opción múltiple que casualmente muestran letras sueltas; exige una consigna de formar o deletrear palabras.
+  - Activa este modo cuando la instrucción diga "Look at the photo and put the letters in the correct order", "put the letters in the correct order", "order/arrange the letters", "unscramble" o equivalente, y existan controles letter_candidate.
+  - Interpreta la imagen real y la consigna para identificar la palabra completa ANTES de pulsar ninguna ficha. Cuenta los espacios/cuadros vacíos: ese número es la longitud que debe tener la respuesta cuando los cuadros estén detectados.
+  - Cada ficha letter_candidate representa una letra física concreta. Usa letter_text para leerla y control_index para elegir esa ficha exacta; no inventes letras ni escribas la palabra completa en un solo control.
+  - Devuelve una acción "click" distinta por cada posición de la palabra. Incluye letter_order 1, 2, 3... en las acciones y ordena el array actions por letter_order ascendente. La primera acción debe ser la primera letra de la respuesta completa, la segunda la segunda letra, etc.
+  - Las letras deben formar una palabra real que corresponda a la imagen y a la actividad. Comprueba ortografía, número de letras y significado antes de responder.
+  - Si una letra se repite, usa fichas físicas distintas. No repitas control_index ni letter_order.
+  - Si hay fichas sobrantes, no las pulses. Si no puedes resolver la imagen con seguridad o faltan letras, detente y explica qué falta.
+  - Ejemplo: una fotografía de un glaciar y las fichas "a, e, c, r, i, l, g" con siete casillas forman "GLACIER": clics en "g", "l", "a", "c", "i", "e", "r", con letter_order 1→7.
+  - No actives este modo para preguntas de opción múltiple que casualmente muestran letras sueltas; exige una instrucción explícita de ordenar/formar palabras.
 - Para radios, casillas y opciones interactivas usa click.
 - NUEVO TIPO: selección múltiple mediante casillas (checkbox).
   - La instrucción "Listen and choose the correct answers" (answers en plural) indica una actividad de selección múltiple: evalúa cada opción y marca TODAS las que coincidan con el audio. No presupongas que solo hay una ni que deben marcarse todas.
@@ -611,6 +614,43 @@ ${JSON.stringify(controls)}
   // Mantener precisión alta sin duplicar cada consulta: revisar por segunda
   // vez solo actividades complejas, ambiguas o con varias respuestas.
   const proposedActions = Array.isArray(parsed.actions) ? parsed.actions : [];
+  const letterCandidateControls = controls.filter(control =>
+    control.letter_candidate === true &&
+    /^[a-zñáéíóúü]$/i.test(String(control.letter_text || control.label || "").trim())
+  );
+  const letterDropTargetControls = controls.filter(control =>
+    control.cambridgeInteraction === "drop-target" &&
+    control.gap_filled !== true
+  );
+  const letterOrderingInstruction =
+    /put the letters in (?:the )?(?:correct|right) order|order the letters|arrange the letters|letters in the correct order|letters in the right order|ordena las letras|ordena las letras en el orden correcto/i.test(pageText);
+  const isLetterOrderingTask =
+    letterOrderingInstruction &&
+    letterCandidateControls.length >= 2;
+  const expectedLetterCount =
+    letterDropTargetControls.length || letterCandidateControls.length;
+
+  const initialLetterClickActions = proposedActions
+    .filter(action =>
+      (action.action === "click" || action.action === "select") &&
+      letterCandidateControls.some(control =>
+        Number(control.control_index) === Number(action.control_index)
+      )
+    )
+    .map(action => action.action === "select"
+      ? { ...action, action: "click" }
+      : action
+    );
+  const initialLetterOrderByControl = new Map(
+    initialLetterClickActions.map((action, index) => [
+      Number(action.control_index),
+      action.letter_order !== undefined && action.letter_order !== null &&
+        Number.isFinite(Number(action.letter_order))
+        ? Number(action.letter_order)
+        : index + 1
+    ])
+  );
+
   const gapDropTargetControls = controls.filter(control =>
     control.cambridgeInteraction === "drop-target"
   );
@@ -667,6 +707,7 @@ ${JSON.stringify(controls)}
     !!parsed.stop_reason ||
     (proposedActions.length === 0 && (controls.length > 0 || images.length > 0 || !!audioText)) ||
     lowConfidence ||
+    isLetterOrderingTask ||
     proposedActions.length >= 2 ||
     dropdownControls.length >= 2 ||
     isListeningTextGap ||
@@ -727,7 +768,7 @@ ${JSON.stringify(controls)}
         "VERIFICACIÓN GRAMATICAL OBLIGATORIA EN DESPLEGABLES: antes de elegir, lee la oración completa y determina la estructura que exige el espacio. Si antes del hueco aparece un verbo modal como may, might, can, could, should, must, will o would, el verbo siguiente debe ir en forma base (sin -s, sin -ed y sin otro modal). Por ejemplo, \"This laptop may ___ a lot\" se completa con \"cost\", nunca con \"costs\" ni \"will cost\". Comprueba también concordancia, tiempo verbal y sentido; descarta cualquier opción que rompa la estructura aunque parezca relacionada con el tema.",
         "Si el control es combobox personalizado, respeta dropdown=true: abre solo ese cuadro si está cerrado; si las opciones están disponibles, elige la opción exacta asociada a ese cuadro. No confundas opciones de menús distintos.",
         "En dos o tres campos escritos, crea una correspondencia individual text_field_order -> pregunta -> respuesta y devuelve un fill distinto para cada campo resoluble. No omitas silenciosamente el segundo o tercer campo, no repitas índices ni pongas varias respuestas en una sola casilla. En listening, usa la transcripción; en imagen, combina la imagen y el texto.",
-        "Si la consigna pide formar/deletrear/ordenar letras para construir una palabra y hay controles letter_candidate, identifica la palabra con la pista y devuelve un click por letra en el orden de la palabra. Usa fichas distintas para letras repetidas; no inventes letras ni índices.",
+        "ORDENAR LETRAS: si la instrucción pide poner letras en orden, usa la imagen para identificar la palabra completa, cuenta los cuadros y devuelve un click por letra física. Incluye letter_order 1,2,3... y ordena las acciones por ese campo. Para la imagen de un glaciar y las letras a/e/c/r/i/l/g, la respuesta es GLACIER y los clics son g,l,a,c,i,e,r. Usa fichas distintas y deja sobrantes sin pulsar.",
         "Título: " + title,
         "Texto e instrucciones: " + pageText.slice(0, 9000),
         "Transcripción: " + (audioText || "(no disponible)"),
@@ -746,19 +787,58 @@ ${JSON.stringify(controls)}
       ], 1200);
       const reviewed = parseFirstJsonObject(reviewRaw);
       if (reviewed && Array.isArray(reviewed.actions) && reviewed.actions.length) {
-        const reviewedActions = reviewed.actions.map(action => ({
-          ...action,
-          action:
-            gapBankControlIndices.has(Number(action.control_index)) &&
-            action.action === "select"
+        const reviewedActions = reviewed.actions.map(action => {
+          const isLetterTile = letterCandidateControls.some(control =>
+            Number(control.control_index) === Number(action.control_index)
+          );
+          const isGapTile = gapBankControlIndices.has(Number(action.control_index));
+          return {
+            ...action,
+            action: (isLetterTile || isGapTile) && action.action === "select"
               ? "click"
               : action.action,
-          gap_order: action.gap_order !== undefined && action.gap_order !== null
-            ? action.gap_order
-            : initialGapOrderByControl.get(Number(action.control_index))
-        }));
+            gap_order: action.gap_order !== undefined && action.gap_order !== null
+              ? action.gap_order
+              : initialGapOrderByControl.get(Number(action.control_index)),
+            letter_order: action.letter_order !== undefined && action.letter_order !== null
+              ? action.letter_order
+              : initialLetterOrderByControl.get(Number(action.control_index))
+          };
+        });
 
-        if (emptyGapTargetCount >= 2 && gapBankControlIndices.size >= emptyGapTargetCount) {
+        if (isLetterOrderingTask) {
+          const getLetterActions = actions => actions
+            .filter(action =>
+              (action.action === "click" || action.action === "select") &&
+              letterCandidateControls.some(control =>
+                Number(control.control_index) === Number(action.control_index)
+              )
+            )
+            .map(action => action.action === "select"
+              ? { ...action, action: "click" }
+              : action
+            );
+          const primaryLetters = getLetterActions(proposedActions);
+          const reviewedLetters = getLetterActions(reviewedActions);
+          const isCompleteLetterSequence = actions => {
+            const indices = new Set(actions.map(action => Number(action.control_index)));
+            return actions.length === expectedLetterCount &&
+              indices.size === expectedLetterCount;
+          };
+
+          if (
+            isCompleteLetterSequence(reviewedLetters) ||
+            !isCompleteLetterSequence(primaryLetters)
+          ) {
+            parsed.actions = reviewedActions;
+            parsed.summary = reviewed.summary || "Secuencia de letras revisada.";
+            parsed.stop_reason = reviewed.stop_reason || "";
+          } else {
+            parsed.actions = proposedActions;
+            parsed.summary = (parsed.summary || "Secuencia inicial conservada.") +
+              " La segunda revisión devolvió una secuencia incompleta; se conservó la propuesta inicial completa.";
+          }
+        } else if (emptyGapTargetCount >= 2 && gapBankControlIndices.size >= emptyGapTargetCount) {
           const getGapActions = actions => actions
             .filter(action =>
               (action.action === "click" || action.action === "select") &&
@@ -808,6 +888,76 @@ ${JSON.stringify(controls)}
     }
   }
 
+  // Priorizar los ejercicios de ordenar letras frente al validador genérico
+  // de gap-match: ambos pueden usar las mismas clases HTML, pero la lógica
+  // de respuesta es distinta (construir una palabra mediante clics).
+  if (isLetterOrderingTask) {
+    const letterIndices = new Set(
+      letterCandidateControls.map(control => Number(control.control_index))
+    );
+    const allActions = Array.isArray(parsed.actions) ? parsed.actions : [];
+    const letterActions = allActions
+      .filter(action =>
+        (action.action === "click" || action.action === "select") &&
+        letterIndices.has(Number(action.control_index))
+      )
+      .map(action => action.action === "select"
+        ? { ...action, action: "click" }
+        : action
+      );
+    const otherActions = allActions.filter(action => !(
+      (action.action === "click" || action.action === "select") &&
+      letterIndices.has(Number(action.control_index))
+    ));
+    const uniqueTiles = new Set(
+      letterActions.map(action => Number(action.control_index))
+    );
+    const noExplicitOrder = letterActions.length > 0 &&
+      letterActions.every(action =>
+        action.letter_order === undefined ||
+        action.letter_order === null ||
+        action.letter_order === ""
+      );
+
+    if (
+      noExplicitOrder &&
+      letterActions.length === expectedLetterCount &&
+      uniqueTiles.size === expectedLetterCount
+    ) {
+      letterActions.forEach((action, index) => {
+        action.letter_order = index + 1;
+      });
+    }
+
+    const letterOrders = letterActions.map(action => Number(action.letter_order));
+    const uniqueOrders = new Set(letterOrders);
+    const completeSequence =
+      letterActions.length === expectedLetterCount &&
+      uniqueTiles.size === expectedLetterCount &&
+      letterOrders.every(Number.isFinite) &&
+      uniqueOrders.size === expectedLetterCount &&
+      [...uniqueOrders].every(order =>
+        order >= 1 && order <= expectedLetterCount
+      );
+
+    if (completeSequence) {
+      letterActions.sort((a, b) => Number(a.letter_order) - Number(b.letter_order));
+      parsed.actions = [...letterActions, ...otherActions];
+      parsed.summary = (parsed.summary || "Palabra identificada.") +
+        " Se prepararon " + letterActions.length +
+        " letras en el orden de la palabra.";
+      parsed.stop_reason = "";
+    } else {
+      parsed.actions = otherActions;
+      parsed.stop_reason =
+        "La actividad pide ordenar letras y tiene " + expectedLetterCount +
+        " posiciones, pero la propuesta contiene " + letterActions.length +
+        " fichas distintas con un orden incompleto. No se ejecutaron clics parciales.";
+      parsed.summary =
+        "No se pulsaron letras porque la secuencia de la palabra no quedó completa.";
+    }
+  }
+
   // En bancos Cambridge de varios huecos, el clic en cada ficha rellena
   // el siguiente espacio activo. Ordenar por gap_order garantiza que la
   // secuencia de clics corresponda al orden de la oración.
@@ -822,7 +972,7 @@ ${JSON.stringify(controls)}
     emptyGapTargets.length >= 2 &&
     gapMatchBank.length >= emptyGapTargets.length;
 
-  if (isOrderedMultiGapTask) {
+  if (isOrderedMultiGapTask && !isLetterOrderingTask) {
     const bankIndices = new Set(
       gapMatchBank.map(control => Number(control.control_index))
     );
