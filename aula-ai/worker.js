@@ -690,8 +690,11 @@ ${JSON.stringify(controls)}
     letterCandidateControls.length >= 2 &&
     letterDropTargetControls.length >= 2 &&
     images.length > 0;
+  // La instrucción explícita tiene prioridad sobre la heurística del banco
+  // de palabras. Aunque falten fichas en la captura, nunca enviar este tipo
+  // de ejercicio al validador genérico de gap-match.
   const isLetterOrderingTask =
-    (letterOrderingInstruction && letterCandidateControls.length >= 2) ||
+    letterOrderingInstruction ||
     letterStructureDetected;
   const expectedLetterCount =
     letterDropTargetControls.length || letterCandidateControls.length;
@@ -1027,12 +1030,23 @@ ${JSON.stringify(controls)}
       parsed.stop_reason = "";
     } else {
       parsed.actions = otherActions;
-      parsed.stop_reason =
-        "La actividad pide ordenar letras y tiene " + expectedLetterCount +
-        " posiciones, pero la propuesta contiene " + letterActions.length +
-        " fichas distintas con un orden incompleto. No se ejecutaron clics parciales.";
-      parsed.summary =
-        "No se pulsaron letras porque la secuencia de la palabra no quedó completa.";
+      if (letterCandidateControls.length < 2) {
+        parsed.stop_reason =
+          "Se detectó una actividad de ordenar letras, pero solo se capturaron " +
+          letterCandidateControls.length + " fichas; se necesitan al menos dos. " +
+          "Controles draggable detectados: " +
+          controls.filter(control => control.cambridgeInteraction === "drag-source").length +
+          "; casillas detectadas: " + letterDropTargetControls.length + ".";
+        parsed.summary =
+          "La actividad fue reconocida como ordenar letras, pero faltan fichas seleccionables en la captura.";
+      } else {
+        parsed.stop_reason =
+          "La actividad pide ordenar letras y tiene " + expectedLetterCount +
+          " posiciones, pero la propuesta contiene " + letterActions.length +
+          " fichas distintas con un orden incompleto. No se ejecutaron clics parciales.";
+        parsed.summary =
+          "No se pulsaron letras porque la secuencia de la palabra no quedó completa.";
+      }
     }
   }
 
