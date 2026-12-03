@@ -393,7 +393,7 @@ async function handleSolve(body, env, session) {
   // requieren escuchar. Transcribir solo si la consigna pide escuchar,
   // oír o trabajar explícitamente con una grabación.
   const requiresAudioTranscription =
-    /\\b(listen|listening|hear|heard|recording|audio recording|escucha|escuchar|o[ií]r|grabaci[oó]n)\\b/i.test(
+    /\b(listen|listening|hear|heard|recording|audio recording|escucha|escuchar|o[ií]r|grabaci[oó]n)\b/i.test(
       pageText + " " + title
     );
   if (
