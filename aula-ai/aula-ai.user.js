@@ -2,7 +2,7 @@
 // ==UserScript==
 // @name         Aula AI - Asistente multimedia
 // @namespace    https://aula-ai.jsantacruzu.workers.dev/
-// @version      0.3.62
+// @version      0.3.63
 // @description  Asistente que reproduce y escucha audio, analiza imágenes y vídeos y responde actividades.
 // @author       Aula AI
 // @homepageURL  https://aula-ai.jsantacruzu.workers.dev/
@@ -781,6 +781,16 @@
         const customDropdown = isCustomDropdown(element);
         const view = element.ownerDocument?.defaultView || window;
         const pointerClickable = view.getComputedStyle(element).cursor === "pointer";
+        const semanticClickable = pointerClickable || element.matches(
+          'button,[role="button"],a,[onclick],[tabindex],input[type="button"],input[type="submit"]'
+        );
+        const letterTileText = String(
+          element.getAttribute("aria-label") ||
+          element.innerText ||
+          element.textContent ||
+          ""
+        ).normalize("NFKC").replace(/\\s+/g, " ").trim();
+        const isSingleLetterTile = /^[a-zñáéíóúü]$/i.test(letterTileText);
         const className = String(element.className || "");
         const checkboxStateElement =
           element.matches('input[type="checkbox"],[role="checkbox"]')
@@ -918,11 +928,15 @@
           className: className.slice(0, 180),
           // Señal para actividades de formar palabras haciendo clic en fichas/letras.
           letter_candidate:
-            pointerClickable &&
-            /^[a-zñáéíóúü]$/i.test(String(label || element.innerText || element.textContent || "").trim()) &&
+            semanticClickable &&
+            isSingleLetterTile &&
             !isTextEntry &&
-            !isCheckboxControl,
-          letter_text: String(label || element.innerText || element.textContent || "").trim().slice(0, 4),
+            !isCheckboxControl &&
+            !customDropdown &&
+            !["INPUT", "TEXTAREA", "SELECT"].includes(element.tagName),
+          letter_text: isSingleLetterTile
+            ? letterTileText
+            : String(label || element.innerText || element.textContent || "").trim().slice(0, 4),
           modelId: element.getAttribute("data-model-id") || "",
           expanded: element.getAttribute("aria-expanded"),
           label: String(label).trim().slice(0, 300),
@@ -2216,13 +2230,28 @@
     // Defensa adicional: aunque el Worker entregue acciones desordenadas,
     // los clics del banco gap-match se ejecutan por gap_order ascendente.
     const originalActions = [...(actions || [])];
+    const letterControlIndices = new Set(
+      (Array.isArray(controlMetadata) ? controlMetadata : [])
+        .filter(control => control.letter_candidate === true)
+        .map(control => Number(control.control_index))
+    );
+    const letterSequence = originalActions.filter(action =>
+      action.action === "click" &&
+      letterControlIndices.has(Number(action.control_index)) &&
+      Number.isFinite(Number(action.letter_order))
+    );
     const gapSequence = originalActions.filter(action => {
       const control = indexedControls.get(Number(action.control_index));
       return action.action === "click" &&
         control?.matches?.(".drag_element.gap_match_drag") &&
         Number.isFinite(Number(action.gap_order));
     });
-    const orderedActions = gapSequence.length > 1
+    const orderedActions = letterSequence.length > 1
+      ? [
+          ...letterSequence.sort((a, b) => Number(a.letter_order) - Number(b.letter_order)),
+          ...originalActions.filter(action => !letterSequence.includes(action))
+        ]
+      : gapSequence.length > 1
       ? [
           ...gapSequence.sort((a, b) => Number(a.gap_order) - Number(b.gap_order)),
           ...originalActions.filter(action => !gapSequence.includes(action))
@@ -2233,6 +2262,11 @@
       const element = indexedControls.get(
         Number(action.control_index)
       );
+      const actionMetadata = Array.isArray(controlMetadata)
+        ? controlMetadata.find(control =>
+            Number(control.control_index) === Number(action.control_index)
+          ) || {}
+        : {};
 
       if (!element) {
         skipped.push("control " + action.control_index + ": índice no disponible");
@@ -2874,6 +2908,10 @@
 
           applied++;
           details.push(action.question || ("Clic enviado a: " + (label.slice(0, 60) || "opción")));
+
+          if (actionMetadata.letter_candidate === true) {
+            await new Promise(resolve => setTimeout(resolve, 220));
+          }
         } catch (error) {
           skipped.push("control " + action.control_index + ": error al simular el clic (" + (error?.message || "desconocido") + ")");
         }
