@@ -759,10 +759,15 @@ ${JSON.stringify(controls)}
         }));
 
         if (emptyGapTargetCount >= 2 && gapBankControlIndices.size >= emptyGapTargetCount) {
-          const getGapActions = actions => actions.filter(action =>
-            action.action === "click" &&
-            gapBankControlIndices.has(Number(action.control_index))
-          );
+          const getGapActions = actions => actions
+            .filter(action =>
+              (action.action === "click" || action.action === "select") &&
+              gapBankControlIndices.has(Number(action.control_index))
+            )
+            .map(action => action.action === "select"
+              ? { ...action, action: "click" }
+              : action
+            );
           const primaryGapActions = getGapActions(proposedActions);
           const reviewedGapActions = getGapActions(reviewedActions);
           const isCompleteGapSet = actions => {
