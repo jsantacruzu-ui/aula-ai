@@ -787,11 +787,13 @@ ${JSON.stringify(controls)}
       ], 1200);
       const reviewed = parseFirstJsonObject(reviewRaw);
       if (reviewed && Array.isArray(reviewed.actions) && reviewed.actions.length) {
+        let reviewedLetterOrder = 0;
         const reviewedActions = reviewed.actions.map(action => {
           const isLetterTile = letterCandidateControls.some(control =>
             Number(control.control_index) === Number(action.control_index)
           );
           const isGapTile = gapBankControlIndices.has(Number(action.control_index));
+          if (isLetterTile) reviewedLetterOrder++;
           return {
             ...action,
             action: (isLetterTile || isGapTile) && action.action === "select"
@@ -802,7 +804,9 @@ ${JSON.stringify(controls)}
               : initialGapOrderByControl.get(Number(action.control_index)),
             letter_order: action.letter_order !== undefined && action.letter_order !== null
               ? action.letter_order
-              : initialLetterOrderByControl.get(Number(action.control_index))
+              : isLetterTile
+                ? reviewedLetterOrder
+                : initialLetterOrderByControl.get(Number(action.control_index))
           };
         });
 
