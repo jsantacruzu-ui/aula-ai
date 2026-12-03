@@ -389,19 +389,25 @@ async function handleSolve(body, env, session) {
     body.audioText || ""
   ).trim().slice(0, 12000);
 
-  // Si se adjuntó audio, transcribirlo primero.
-  if (body.audioBase64) {
+  // No gastar la cuota Whisper en actividades visuales/de letras que no
+  // requieren escuchar. Transcribir solo si la consigna pide escuchar,
+  // oír o trabajar explícitamente con una grabación.
+  const requiresAudioTranscription =
+    /\\b(listen|listening|hear|heard|recording|audio recording|escucha|escuchar|o[ií]r|grabaci[oó]n)\\b/i.test(
+      pageText + " " + title
+    );
+  if (
+    body.audioBase64 &&
+    requiresAudioTranscription &&
+    !audioText
+  ) {
     const transcript = await transcribeAudio(
       env,
       body.audioBase64
     );
-
-    audioText = [
-      audioText,
-      transcript
-    ].filter(Boolean).join("\n\n").slice(0, 12000);
+    audioText = String(transcript || "").trim().slice(0, 12000);
   }
- 
+
   // Un ejercicio explícitamente basado en listening no debe resolverse
   // a ciegas. Detener antes de llamar al modelo si no hay transcripción.
   const isListeningChoiceTask =
