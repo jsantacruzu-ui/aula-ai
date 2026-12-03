@@ -2,7 +2,7 @@
 // ==UserScript==
 // @name         Aula AI - Asistente multimedia
 // @namespace    https://aula-ai.jsantacruzu.workers.dev/
-// @version      0.3.63
+// @version      0.3.64
 // @description  Asistente que reproduce y escucha audio, analiza imágenes y vídeos y responde actividades.
 // @author       Aula AI
 // @homepageURL  https://aula-ai.jsantacruzu.workers.dev/
@@ -782,12 +782,15 @@
         const view = element.ownerDocument?.defaultView || window;
         const pointerClickable = view.getComputedStyle(element).cursor === "pointer";
         const semanticClickable = pointerClickable || element.matches(
-          'button,[role="button"],a,[onclick],[tabindex],input[type="button"],input[type="submit"]'
+          'button,[role="button"],a,[onclick],[tabindex],input[type="button"],input[type="submit"],[draggable="true"],[data-draggable="true"],.drag_element'
         );
+        // Priorizar la letra visible de la ficha sobre un aria-label descriptivo.
         const letterTileText = String(
-          element.getAttribute("aria-label") ||
           element.innerText ||
           element.textContent ||
+          element.value ||
+          element.getAttribute("data-letter") ||
+          element.getAttribute("aria-label") ||
           ""
         ).normalize("NFKC").replace(/\\s+/g, " ").trim();
         const isSingleLetterTile = /^[a-zñáéíóúü]$/i.test(letterTileText);
