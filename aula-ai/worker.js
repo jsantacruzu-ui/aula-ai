@@ -818,16 +818,24 @@ ${JSON.stringify(controls)}
                 Number(control.control_index) === Number(action.control_index)
               )
             )
-            .map(action => action.action === "select"
-              ? { ...action, action: "click" }
-              : action
-            );
+            .map((action, index) => ({
+              ...action,
+              action: action.action === "select" ? "click" : action.action,
+              letter_order:
+                action.letter_order !== undefined && action.letter_order !== null
+                  ? Number(action.letter_order)
+                  : index + 1
+            }));
           const primaryLetters = getLetterActions(proposedActions);
           const reviewedLetters = getLetterActions(reviewedActions);
           const isCompleteLetterSequence = actions => {
             const indices = new Set(actions.map(action => Number(action.control_index)));
+            const orders = actions.map(action => Number(action.letter_order));
             return actions.length === expectedLetterCount &&
-              indices.size === expectedLetterCount;
+              indices.size === expectedLetterCount &&
+              orders.every(Number.isFinite) &&
+              new Set(orders).size === expectedLetterCount &&
+              orders.every(order => order >= 1 && order <= expectedLetterCount);
           };
 
           if (
